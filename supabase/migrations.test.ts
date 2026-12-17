@@ -93,6 +93,22 @@ describe.skipIf(!existsSync(XLSX_PATH))("migraciones SQL + vistas", async () => 
     expect(Number(m.find((x) => x.member_name === "Matías")!.goal_pct)).toBeCloseTo(10 / 15, 3);
   });
 
+  it("conector IA: autoría por x-crm-actor solo con service_role", async () => {
+    const flor = members.find((m) => m.name === "Florencia")!.id;
+    const actorOf = async () =>
+      (await db.query<{ actor_id: string | null }>(
+        "select actor_id from contact_events where contact_id = 2 order by id desc limit 1")).rows[0].actor_id;
+    // Con service_role + encabezado → se atribuye a Florencia
+    await db.exec(`set request.jwt.claims = '{"role":"service_role"}'; set request.headers = '{"x-crm-actor":"${flor}"}'`);
+    await db.exec("update contacts set priority = 'A' where id = 2 and priority is distinct from 'A'; update contacts set priority = 'B' where id = 2");
+    expect(await actorOf()).toBe(flor);
+    // Sin service_role el encabezado se ignora (no se puede suplantar)
+    await db.exec(`set request.jwt.claims = '{"role":"authenticated"}'`);
+    await db.exec("update contacts set priority = 'C' where id = 2");
+    expect(await actorOf()).toBeNull();
+    await db.exec("reset request.jwt.claims; reset request.headers");
+  });
+
   it("RLS: sin sesión no se ve nada; miembro ve todo", async () => {
     await db.exec("update team_members set email = 'test@example.com' where name = 'Matías'");
     await db.exec("grant usage on schema public to authenticated; grant select on all tables in schema public to authenticated;");

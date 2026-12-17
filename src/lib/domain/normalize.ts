@@ -41,11 +41,27 @@ export function normalizeSegment(raw: unknown): Segment {
   return "Otros";
 }
 
-/** Port de Contactos!AN (País limpio). */
+/** Abreviaturas y códigos frecuentes (sin acentos, sin puntos). */
+const COUNTRY_ALIASES: Record<string, Country> = {
+  ar: "Argentina", arg: "Argentina",
+  uy: "Uruguay", uru: "Uruguay", ury: "Uruguay",
+  us: "Estados Unidos", usa: "Estados Unidos", eeuu: "Estados Unidos", eua: "Estados Unidos", "united states": "Estados Unidos",
+  cl: "Chile", chi: "Chile",
+  es: "España", esp: "España", espana: "España", spain: "España",
+  py: "Paraguay", par: "Paraguay",
+  mx: "México", mex: "México", mexico: "México",
+  pe: "Perú", per: "Perú", peru: "Perú",
+  co: "Colombia", col: "Colombia",
+  pa: "Panamá", pan: "Panamá", panama: "Panamá",
+};
+
+/** Port de Contactos!AN (País limpio) + abreviaturas. */
 export function normalizeCountry(raw: unknown): Country {
   const e = str(raw);
   const l = lower(e);
   if (e === "" || l === "por confirmar") return "Sin dato";
+  const alias = COUNTRY_ALIASES[l.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/\./g, "").trim()];
+  if (alias) return alias;
   if (e === "AR" || l.includes("argentina")) return "Argentina";
   for (const c of ["España", "Uruguay", "Estados Unidos", "Chile", "Paraguay", "México", "Perú", "Colombia", "Panamá"] as const) {
     if (l.includes(lower(c))) return c;

@@ -3,6 +3,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { CheckCircle2, Eye, EyeOff, KeyRound } from "lucide-react";
 import { useSearchParams } from "next/navigation";
 import { Suspense, useState } from "react";
+import { AiConnector } from "@/components/ai-connector";
 import { PageHeader } from "@/components/ui";
 import { useMe, useTeam } from "@/lib/data";
 import { supabaseBrowser } from "@/lib/supabase/client";
@@ -124,13 +125,16 @@ function Cuenta() {
             {busy ? "Guardando…" : "Guardar contraseña"}
           </button>
         </form>
-        <ul className="card h-fit space-y-2 p-4 text-sm">
+        <ul className="card h-fit space-y-2 p-4 text-sm" aria-label="Requisitos de la contraseña">
           {checks.map((c) => (
             <li key={c.label} className={`flex items-center gap-2 ${c.ok ? "text-ok" : "text-slate-400"}`}>
               <CheckCircle2 size={15} /> {c.label}
             </li>
           ))}
         </ul>
+      </div>
+      <div className="mt-6">
+        <AiConnector />
       </div>
     </>
   );
