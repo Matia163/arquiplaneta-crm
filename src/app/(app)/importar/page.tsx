@@ -4,6 +4,7 @@ import { FileSpreadsheet } from "lucide-react";
 import { useState } from "react";
 import { ErrorBox, fmtInt, PageHeader } from "@/components/ui";
 import { STAGE_BY_KEY, type StageKey } from "@/lib/domain/catalog";
+import { supabaseBrowser } from "@/lib/supabase/client";
 
 type Summary = {
   dryRun: boolean;
@@ -24,24 +25,52 @@ export default function ImportarPage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [summary, setSummary] = useState<Summary | null>(null);
+  const [progress, setProgress] = useState<{ step: string; pct: number } | null>(null);
 
+  // Todo corre en el navegador y guarda directo en Supabase con la sesión del usuario (RLS: admin/CEO),
+  // así la importación no depende del límite de tiempo de las funciones de Netlify.
   async function send(dryRun: boolean) {
     if (!file) return;
+    if (file.size > 25 * 1024 * 1024) {
+      setError("Archivo demasiado grande (máx. 25 MB).");
+      return;
+    }
     setBusy(true);
     setError(null);
-    const fd = new FormData();
-    fd.append("file", file);
-    if (dryRun) fd.append("dryRun", "1");
+    setProgress(dryRun ? { step: "Leyendo archivo", pct: 30 } : { step: "Leyendo archivo", pct: 1 });
     try {
-      const res = await fetch("/api/import", { method: "POST", body: fd });
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.error ?? res.statusText);
-      setSummary(json);
-      if (!dryRun) qc.invalidateQueries();
+      const [{ parseWorkbook }, { persistImport }] = await Promise.all([import("@/lib/import/parse"), import("@/lib/import/persist")]);
+      const report = parseWorkbook(new Uint8Array(await file.arrayBuffer()), { fileName: file.name });
+      const count = (xs: string[]) => xs.reduce<Record<string, number>>((m, x) => ((m[x] = (m[x] ?? 0) + 1), m), {});
+      const base: Summary = {
+        dryRun,
+        rows: report.contacts.length,
+        stats: report.stats,
+        warnings: report.warnings.slice(0, 200),
+        warningsTotal: report.warnings.length,
+        dailyLogs: report.dailyLogs.length,
+        byStage: count(report.contacts.map((c) => c.stage_key)),
+        byOwner: count(report.contacts.map((c) => c.owner_name ?? "(sin responsable)")),
+        withNotes: report.contacts.filter((c) => c.import_note).length,
+      };
+      if (!dryRun) {
+        const sb = supabaseBrowser();
+        const { data: role } = await sb.rpc("current_member_role");
+        if (role !== "admin" && role !== "ceo") throw new Error("Solo admin o CEO pueden importar.");
+        const { data: me } = await sb.rpc("current_member_id");
+        base.result = await persistImport(sb, report, {
+          fileName: file.name,
+          importedBy: me as string | null,
+          onProgress: (step, pct) => setProgress({ step, pct }),
+        });
+        qc.invalidateQueries();
+      }
+      setSummary(base);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
       setBusy(false);
+      setProgress(null);
     }
   }
 
@@ -72,8 +101,19 @@ export default function ImportarPage() {
           <button className="btn-primary" disabled={!file || busy || !summary?.dryRun} onClick={() => send(false)}>
             2 · Confirmar importación
           </button>
-          {busy && <span className="self-center text-sm text-slate-500">Procesando…</span>}
         </div>
+        {progress && (
+          <div>
+            <div className="mb-1 flex justify-between text-xs text-slate-500">
+              <span>{progress.step}…</span>
+              <span>{progress.pct}%</span>
+            </div>
+            <div className="h-2 overflow-hidden rounded-full bg-slate-100">
+              <div className="h-full rounded-full bg-navy-900 transition-all" style={{ width: `${progress.pct}%` }} />
+            </div>
+            <p className="mt-1 text-xs text-slate-400">No cierres esta pestaña hasta que termine.</p>
+          </div>
+        )}
         {error && <ErrorBox error={error} />}
       </div>
 

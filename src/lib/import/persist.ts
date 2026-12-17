@@ -18,8 +18,10 @@ const key = (s: string) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").to
 export async function persistImport(
   sb: SupabaseClient,
   report: ImportReport,
-  meta: { fileName: string; importedBy?: string | null },
+  meta: { fileName: string; importedBy?: string | null; onProgress?: (step: string, pct: number) => void },
 ): Promise<PersistResult> {
+  const progress = meta.onProgress ?? (() => {});
+  progress("Preparando", 2);
   const { data: members, error: mErr } = await sb.from("team_members").select("id,name,aliases");
   if (mErr) throw mErr;
   const ownerByName = new Map<string, string>();
@@ -107,16 +109,21 @@ export async function persistImport(
   });
 
   for (let i = 0; i < report.contacts.length; i += CHUNK) {
+    progress(`Guardando contactos ${i + 1}–${Math.min(i + CHUNK, report.contacts.length)}`, 5 + Math.round((i / report.contacts.length) * 70));
     const rows = report.contacts.slice(i, i + CHUNK).map((c) => toDb(c, false));
     const { error } = await sb.from("contacts").upsert(rows, { onConflict: "id" });
     if (error) throw new Error(`Contactos ${i + 1}-${i + rows.length}: ${error.message}`);
   }
+  progress("Vinculando duplicados", 78);
   const dupRows = report.contacts.filter((c) => c.duplicate_of && ids.has(c.duplicate_of) && c.duplicate_of !== c.id);
-  for (const c of dupRows) {
-    const { error } = await sb.from("contacts").update({ duplicate_of: c.duplicate_of }).eq("id", c.id);
-    if (error) throw error;
-  }
+  await Promise.all(
+    dupRows.map(async (c) => {
+      const { error } = await sb.from("contacts").update({ duplicate_of: c.duplicate_of }).eq("id", c.id);
+      if (error) throw error;
+    }),
+  );
   await sb.rpc("sync_contacts_id_seq");
+  progress("Guardando notas originales", 85);
 
   // Notas originales: una por contacto, nunca se pisa ni se duplica.
   const withNote = new Set<number>();
@@ -135,6 +142,7 @@ export async function persistImport(
   }
 
   // Control diario
+  progress("Control diario", 95);
   const logs = report.dailyLogs
     .map(({ member_name, ...l }) => ({ ...l, member_id: ownerId(member_name) }))
     .filter((l) => l.member_id);
@@ -154,6 +162,7 @@ export async function persistImport(
   const inserted = report.contacts.filter((c) => !existing.has(c.id)).length;
   const updated = report.contacts.length - inserted;
   await sb.from("import_batches").update({ rows_inserted: inserted, rows_updated: updated }).eq("id", batch.id);
+  progress("Listo", 100);
 
   return {
     batchId: batch.id,
