@@ -1,36 +1,43 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# ARQUIPLANETA · CRM Comercial
 
-## Getting Started
+Next.js 15 + Supabase (Postgres, Auth, Realtime). Reemplaza `ARQUIPLANETA_CRM_CEO_v2_Mejorado.xlsx`.
 
-First, run the development server:
+## Puesta en marcha (una vez)
+
+1. **Crear proyecto** en [supabase.com](https://supabase.com) (región São Paulo). Copiar `.env.example` → `.env.local` y completar URL, anon key y service role key (Project Settings → API).
+2. **Aplicar migraciones**: abrir *SQL Editor* y ejecutar en orden los 3 archivos de `supabase/migrations/`
+   (o `npx supabase link --project-ref <ref>` + `npx supabase db push`).
+3. **Emails del equipo**: en *Table Editor → team_members* cargar el email de Florencia, Matías y Rocío.
+4. **Usuarios**: *Authentication → Users → Invite user* con esos mismos emails. En *Authentication → Providers → Email* desactivar "Allow new users to sign up" (solo entra quien fue invitado). En *URL Configuration* agregar `http://localhost:3000/auth/callback` y la URL de producción.
+5. **Importar el Excel**:
+   ```bash
+   npm run import:xlsx -- "../ARQUIPLANETA_CRM_CEO_v2_Mejorado.xlsx"          # vista previa
+   npm run import:xlsx -- "../ARQUIPLANETA_CRM_CEO_v2_Mejorado.xlsx" --apply  # importa
+   ```
+   Después, las re-importaciones se pueden hacer desde la app (*Importar Excel*, solo admin/CEO).
+6. `npm run dev` → http://localhost:3000. Deploy: Vercel con las dos variables `NEXT_PUBLIC_*` (la service role **no** va a Vercel).
+
+## Reglas de negocio
+
+| Regla | Dónde |
+|---|---|
+| Normalización de etapa/segmento/país (port 1:1 de las columnas [Auto] del Excel) | `src/lib/domain/normalize.ts` |
+| Estado de agenda, verificación de invitaciones, urgencia | `src/lib/domain/agenda.ts` + vista `v_contacts` |
+| KPIs del tablero (tasa = respuestas 3–7 / activos sin etapa 9) | `src/lib/domain/kpis.ts` + vista `v_kpis` |
+| Permisos: todos leen; vendedores editan sus contactos; admin/CEO todo | `20261217000003_rls_seed.sql` |
+| Historial: cada cambio de etapa, prioridad, responsable, próxima acción, fecha, LinkedIn o montos queda en `contact_events` | trigger `log_contact_changes` |
+
+**Re-importar** actualiza los contactos por ID con los valores del archivo (pisa ediciones hechas en la app sobre esos campos), nunca borra contactos y nunca duplica la nota original.
+
+## Tests
 
 ```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+npm test          # normalizadores + reconciliación con el Excel real + migraciones SQL en PGlite
 ```
+Los tests verifican, con fecha de corte 16/12/2026, que la app reproduce el Tablero del Excel: 2.734 activos, 88 respuestas, 33 oportunidades, 12 calientes, 444 vencidas/hoy.
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+## Diferencias intencionales con el Excel
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
-
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
-
-## Learn More
-
-To learn more about Next.js, take a look at the following resources:
-
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
-
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
-
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+- **"1 · Prospecto identificado"** (13 contactos): la fórmula AL del Excel compara `LEFT(H,14)` con un texto de 13 caracteres y nunca coincide, por eso los dejaba como *Contactado*. Acá quedan en *Sin etapa / Por contactar*.
+- **ID 279 repetido** (filas 280 y 2710): el segundo (Diego Vellaio) recibe el ID 2744.
+- **Agenda e Invitaciones** se calculan con una regla, no con listas fijas: una acción es "verificación de invitación" si el texto de próxima acción dice *revisar/verificar/esperar aceptación* o *enviar invitación/solicitud de conexión* y la etapa es 0–1.
