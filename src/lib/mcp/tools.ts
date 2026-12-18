@@ -16,8 +16,14 @@ import {
 
 export type ToolCtx = {
   sb: SupabaseClient;
-  member: { id: string; name: string };
+  /** Quién trabaja. Con enlace de equipo puede ser null en herramientas de solo lectura. */
+  member: { id: string; name: string } | null;
   today: string; // YYYY-MM-DD en America/Montevideo
+};
+
+const actor = (ctx: ToolCtx) => {
+  if (!ctx.member) throw new Error("Falta indicar quién trabaja (hecho_por).");
+  return ctx.member;
 };
 
 type Tool = {
@@ -77,8 +83,23 @@ const summarize = (c: Row) => ({
   posible_duplicado: c.duplicate_flag || undefined,
 });
 
-async function team(ctx: ToolCtx) {
-  return unwrap(await ctx.sb.from("team_members").select("id,name,aliases,active")) as { id: string; name: string; aliases: string[]; active: boolean }[];
+type Member = { id: string; name: string; aliases: string[]; active: boolean; role: string; daily_request_goal: number };
+const teamCache = new WeakMap<ToolCtx, Promise<Member[]>>();
+function team(ctx: ToolCtx): Promise<Member[]> {
+  const cached = teamCache.get(ctx);
+  if (cached) return cached;
+  const p = (async () =>
+    unwrap(
+      await ctx.sb.from("team_members").select("id,name,aliases,active,role,daily_request_goal").order("daily_request_goal", { ascending: false }),
+    ) as Member[])();
+  teamCache.set(ctx, p);
+  return p;
+}
+/** Busca un integrante activo por nombre o alias (Flor, Matias…). */
+export async function findMember(ctx: ToolCtx, name: string) {
+  const k = dedupeKey(name);
+  const t = (await team(ctx)).filter((x) => x.active);
+  return { match: t.find((x) => dedupeKey(x.name) === k || x.aliases.some((a) => dedupeKey(a) === k)), options: t.map((x) => x.name) };
 }
 async function resolveOwner(ctx: ToolCtx, name: string | undefined | null): Promise<string | null | undefined> {
   if (name === undefined) return undefined;
@@ -101,7 +122,7 @@ async function getContact(ctx: ToolCtx, id: number): Promise<Row> {
 }
 async function addNote(ctx: ToolCtx, contactId: number, body: string, kind: "manual" | "operativa" = "operativa") {
   if (!body.trim()) return;
-  unwrap(await ctx.sb.from("contact_notes").insert({ contact_id: contactId, body: `[IA] ${body.trim()}`, kind, author_id: ctx.member.id }));
+  unwrap(await ctx.sb.from("contact_notes").insert({ contact_id: contactId, body: `[IA] ${body.trim()}`, kind, author_id: actor(ctx).id }));
 }
 async function update(ctx: ToolCtx, id: number, patch: Record<string, unknown>) {
   const clean = Object.fromEntries(Object.entries(patch).filter(([, v]) => v !== undefined));
@@ -186,6 +207,38 @@ async function editableToPatch(ctx: ToolCtx, a: Editable) {
   return p;
 }
 
+type NewContact = Editable & { nombre: string; nota?: string; forzar?: boolean };
+
+/** Fila lista para insertar con los defaults del protocolo (solicitud enviada, revisar aceptación en 3 días hábiles). */
+async function newContactRow(ctx: ToolCtx, a: NewContact, territoryOwner: (country: string) => Promise<string | null> | string | null) {
+  const patch = await editableToPatch(ctx, a);
+  const country = (patch.country as string) ?? "Sin dato";
+  const owner = patch.owner_id ?? (await territoryOwner(country)) ?? actor(ctx).id;
+  return {
+    full_name: a.nombre.trim(),
+    stage_key: "solicitud_enviada",
+    segment: "Sin dato",
+    country: "Sin dato",
+    source: "Conector IA",
+    ...patch,
+    owner_id: owner,
+    next_action: patch.next_action ?? "Revisar aceptación; al aceptar, APL CONNECT",
+    next_action_date: patch.next_action_date ?? addWorkdays(ctx.today, 3),
+    linkedin_status: patch.linkedin_status ?? "invitacion_pendiente",
+    duplicate_flag: !!a.forzar,
+    duplicate_note: a.forzar ? "Creado con forzar=true pese a coincidencias" : null,
+  };
+}
+
+const newContactFields = {
+  nombre: z.string().min(2),
+  ...editable,
+  nota: z.string().optional().describe("Contexto del perfil: cargo, proyectos, por qué es prospecto"),
+  forzar: z.boolean().optional().describe("Crear aunque haya posibles duplicados (solo si el usuario confirmó que es otra persona)"),
+};
+
+const MAX_LOTE = 50;
+
 // ---------- herramientas ----------
 export const TOOLS: Tool[] = [
   {
@@ -252,37 +305,100 @@ export const TOOLS: Tool[] = [
     title: "Crear contacto (APL PROSPECT)",
     description:
       "Da de alta un prospecto nuevo. Antes de crear verifica duplicados por nombre+empresa y URL de LinkedIn: si encuentra coincidencias NO crea y las devuelve (reintentá con forzar=true solo si es otra persona). Si no se indica responsable, se asigna por territorio del país o a quien usa el conector.",
-    schema: z.object({
-      nombre: z.string().min(2),
-      ...editable,
-      nota: z.string().optional().describe("Contexto del perfil: cargo, proyectos, por qué es prospecto"),
-      forzar: z.boolean().optional(),
-    }),
-    run: async (a: Editable & { nombre: string; nota?: string; forzar?: boolean }, ctx) => {
+    schema: z.object(newContactFields),
+    run: async (a: NewContact, ctx) => {
       if (!a.forzar) {
         const dups = await findDuplicates(ctx, a.nombre, a.empresa, a.url_linkedin);
         if (dups.length) return { creado: false, motivo: "Posible duplicado: revisá si es la misma persona.", coincidencias: dups.map(summarize) };
       }
-      const patch = await editableToPatch(ctx, a);
-      const country = (patch.country as string) ?? "Sin dato";
-      const owner = patch.owner_id ?? (await ownerForCountry(ctx, country)) ?? ctx.member.id;
-      const row = {
-        full_name: a.nombre.trim(),
-        stage_key: "solicitud_enviada",
-        segment: "Sin dato",
-        country: "Sin dato",
-        source: "Conector IA",
-        ...patch,
-        owner_id: owner,
-        next_action: patch.next_action ?? "Revisar aceptación; al aceptar, APL CONNECT",
-        next_action_date: patch.next_action_date ?? addWorkdays(ctx.today, 3),
-        linkedin_status: patch.linkedin_status ?? "invitacion_pendiente",
-        duplicate_flag: !!a.forzar,
-        duplicate_note: a.forzar ? "Creado con forzar=true pese a coincidencias" : null,
-      };
+      const row = await newContactRow(ctx, a, (country) => ownerForCountry(ctx, country));
       const created = unwrap(await ctx.sb.from("contacts").insert(row).select("id").single()) as { id: number };
       if (a.nota) await addNote(ctx, created.id, a.nota, "manual");
       return { creado: true, contacto: summarize(await getContact(ctx, created.id)) };
+    },
+  },
+  {
+    name: "crear_contactos_lote",
+    title: `Crear hasta ${MAX_LOTE} contactos de una vez (APL PROSPECT en lote)`,
+    description:
+      `Da de alta hasta ${MAX_LOTE} prospectos en una sola llamada (ej. desde una captura o lista de LinkedIn). Mismas reglas que crear_contacto: chequea duplicados contra el CRM y dentro del mismo lote; los posibles duplicados NO se crean y se devuelven con sus coincidencias (reintentá solo esos con forzar=true si el usuario confirma que son otras personas). Devuelve el resultado fila por fila. Para más de ${MAX_LOTE}, partí la lista en varias llamadas.`,
+    schema: z.object({
+      contactos: z.array(z.object(newContactFields)).min(1).max(MAX_LOTE),
+    }),
+    run: async (a: { contactos: NewContact[] }, ctx) => {
+      actor(ctx);
+      const items = a.contactos;
+      const clean = (s: string) => s.replace(/[%,()*\\"]/g, " ").replace(/\s+/g, " ").trim();
+      const terms = [...new Set(items.map((c) => clean(c.nombre).split(" ").slice(0, 2).join(" ")).filter((t) => t.length >= 2))];
+      const urls = [...new Set(items.map((c) => c.url_linkedin?.trim()).filter((u): u is string => !!u))];
+      type Cand = { id: number; full_name: string; company: string | null; linkedin_url: string | null; stage_key: StageKey; owner_id: string | null };
+      const cols = "id,full_name,company,linkedin_url,stage_key,owner_id";
+      const [byName, byUrl, terr] = await Promise.all([
+        terms.length ? ctx.sb.from("contacts").select(cols).or(terms.map((t) => `full_name.ilike.%${t}%`).join(",")).limit(2000) : null,
+        urls.length ? ctx.sb.from("contacts").select(cols).in("linkedin_url", urls) : null,
+        ctx.sb.from("member_territories").select("member_id,country"),
+        team(ctx),
+      ]);
+      const candidates = new Map<number, Cand>();
+      for (const r of [byName, byUrl]) if (r) for (const c of unwrap(r) as Cand[]) candidates.set(c.id, c);
+      const territory = new Map<string, string>();
+      for (const t of (unwrap(terr) as { member_id: string; country: string }[])) if (!territory.has(t.country)) territory.set(t.country, t.member_id);
+      const names = new Map((await team(ctx)).map((m) => [m.id, m.name]));
+
+      type Result = { fila: number; nombre: string; estado: "creado" | "duplicado" | "error"; id?: number; coincidencias?: unknown[]; error?: string };
+      const results: Result[] = [];
+      const toInsert: { idx: number; row: Record<string, unknown>; nota?: string }[] = [];
+      const seen: { nk: string; ck: string; url: string | null; fila: number; nombre: string }[] = [];
+
+      for (const [i, c] of items.entries()) {
+        const fila = i + 1;
+        const nk = dedupeKey(c.nombre);
+        const ck = dedupeKey(c.empresa);
+        const url = c.url_linkedin?.trim() || null;
+        const sameAs = (n: string, comp: string, u: string | null) => (url && u === url) || (n === nk && (!ck || !comp || comp === ck));
+        try {
+          if (!c.forzar) {
+            const inCrm = [...candidates.values()].filter((d) => sameAs(dedupeKey(d.full_name), dedupeKey(d.company), d.linkedin_url));
+            const inBatch = seen.filter((s) => sameAs(s.nk, s.ck, s.url));
+            if (inCrm.length || inBatch.length) {
+              results.push({
+                fila,
+                nombre: c.nombre,
+                estado: "duplicado",
+                coincidencias: [
+                  ...inCrm.map((d) => ({ id: d.id, nombre: d.full_name, empresa: d.company, etapa: STAGE_BY_KEY[d.stage_key]?.label, responsable: d.owner_id ? names.get(d.owner_id) : null, url_linkedin: d.linkedin_url })),
+                  ...inBatch.map((s) => ({ en_este_lote: true, fila: s.fila, nombre: s.nombre })),
+                ],
+              });
+              continue;
+            }
+          }
+          const row = await newContactRow(ctx, c, (country) => territory.get(country) ?? null);
+          toInsert.push({ idx: results.length, row, nota: c.nota });
+          results.push({ fila, nombre: c.nombre, estado: "creado" });
+          seen.push({ nk, ck, url, fila, nombre: c.nombre });
+        } catch (e) {
+          results.push({ fila, nombre: c.nombre, estado: "error", error: e instanceof Error ? e.message : String(e) });
+        }
+      }
+
+      if (toInsert.length) {
+        const created = unwrap(await ctx.sb.from("contacts").insert(toInsert.map((t) => t.row)).select("id")) as { id: number }[];
+        toInsert.forEach((t, k) => (results[t.idx].id = created[k]?.id));
+        const notes = toInsert
+          .map((t) => ({ contact_id: results[t.idx].id, body: t.nota?.trim() ? `[IA] ${t.nota.trim()}` : "", kind: "manual", author_id: actor(ctx).id }))
+          .filter((n) => n.contact_id && n.body);
+        if (notes.length) unwrap(await ctx.sb.from("contact_notes").insert(notes).select("id"));
+      }
+
+      const count = (s: Result["estado"]) => results.filter((r) => r.estado === s).length;
+      return {
+        creados: count("creado"),
+        duplicados: count("duplicado"),
+        errores: count("error"),
+        resultados: results,
+        siguiente_paso: count("duplicado") ? "Mostrale al usuario los duplicados y preguntá si alguno es otra persona; esos se reintentan con forzar=true." : undefined,
+      };
     },
   },
   {
@@ -464,7 +580,7 @@ export const TOOLS: Tool[] = [
     }),
     run: async (a: { responsable?: string; incluir?: string; limite?: number }, ctx) => {
       let q = ctx.sb.from("v_contacts").select(SUMMARY_COLS, { count: "exact" });
-      const who = a.responsable?.toLowerCase() === "todos" ? null : a.responsable ? await resolveOwner(ctx, a.responsable) : ctx.member.id;
+      const who = a.responsable?.toLowerCase() === "todos" ? null : a.responsable ? await resolveOwner(ctx, a.responsable) : ctx.member?.id ?? null;
       if (who) q = q.eq("owner_id", who);
       if (a.incluir === "invitaciones") q = q.eq("is_invite_check", true).in("agenda_status", ["Vencida", "Hoy"]);
       else if (a.incluir === "proximos_7_dias") q = q.eq("is_invite_check", false).eq("agenda_status", "Próximos 7 días");
@@ -472,6 +588,34 @@ export const TOOLS: Tool[] = [
       const r = await q.order("priority_rank").order("next_action_date").limit(a.limite ?? 50);
       if (r.error) throw new Error(r.error.message);
       return { fecha: ctx.today, responsable: who ? (await team(ctx)).find((t) => t.id === who)?.name : "Todo el equipo", total: r.count, acciones: (r.data as Row[]).map(summarize) };
+    },
+  },
+  {
+    name: "ver_equipo",
+    title: "Ver equipo",
+    description: "Integrantes del equipo comercial con su rol, meta diaria de solicitudes y países asignados, más la meta diaria del equipo. Usala para saber a quién preguntar quién está trabajando o a quién asignar un contacto.",
+    readOnly: true,
+    schema: z.object({}),
+    run: async (_a: Record<string, never>, ctx) => {
+      const [members, terr, goal] = await Promise.all([
+        team(ctx),
+        ctx.sb.from("member_territories").select("member_id,country"),
+        ctx.sb.from("settings").select("value").eq("key", "team_daily_goal").maybeSingle(),
+      ]);
+      const t = unwrap(terr) as { member_id: string; country: string }[];
+      return {
+        trabajando_ahora: ctx.member?.name ?? "Sin indicar (enlace de equipo: preguntá quién está trabajando)",
+        meta_diaria_equipo: Number(goal.data?.value ?? 80),
+        integrantes: members
+          .filter((m) => m.active)
+          .map((m) => ({
+            nombre: m.name,
+            alias: m.aliases,
+            rol: m.role,
+            meta_diaria_solicitudes: m.daily_request_goal,
+            paises: t.filter((x) => x.member_id === m.id).map((x) => x.country),
+          })),
+      };
     },
   },
   {
@@ -509,7 +653,7 @@ export const TOOLS: Tool[] = [
       a: { fecha?: string; responsable?: string; solicitudes_nuevas: number; respuestas_atendidas?: number; seguimientos_enviados?: number; pendientes_criticos?: number; horas_extras?: number; observaciones?: string },
       ctx,
     ) => {
-      const member = (await resolveOwner(ctx, a.responsable)) ?? ctx.member.id;
+      const member = (await resolveOwner(ctx, a.responsable)) ?? actor(ctx).id;
       const row = {
         log_date: date(a.fecha, "fecha") ?? ctx.today,
         member_id: member,

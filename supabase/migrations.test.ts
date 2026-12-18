@@ -20,7 +20,11 @@ create function auth.jwt() returns jsonb language sql stable as $$ select jsonb_
 create publication supabase_realtime;
 `;
 
-describe.skipIf(!existsSync(XLSX_PATH))("migraciones SQL + vistas", async () => {
+describe("migraciones SQL + vistas (con el Excel real)", async () => {
+  if (!existsSync(XLSX_PATH)) {
+    it.skip(`requiere el Excel en ${XLSX_PATH} (o la variable CRM_XLSX)`, () => {});
+    return;
+  }
   const db = new PGlite();
   await db.exec(SUPABASE_STUBS);
   for (const f of readdirSync(MIG_DIR).filter((f) => f.endsWith(".sql")).sort()) {
@@ -118,5 +122,55 @@ describe.skipIf(!existsSync(XLSX_PATH))("migraciones SQL + vistas", async () => 
     await db.exec("set test.email = 'test@example.com'");
     expect(Number((await db.query<{ n: number }>("select count(*)::int n from contacts")).rows[0].n)).toBe(2743);
     await db.exec("reset role");
+  });
+});
+
+// No necesita el Excel: solo esquema + semilla.
+describe("enlaces del conector IA (personal / equipo)", async () => {
+  const db = new PGlite();
+  await db.exec(SUPABASE_STUBS);
+  for (const f of readdirSync(MIG_DIR).filter((f) => f.endsWith(".sql")).sort()) {
+    await db.exec(readFileSync(path.join(MIG_DIR, f), "utf8"));
+  }
+  await db.exec(`
+    update team_members set email = 'admin@example.com' where name = 'Florencia';
+    update team_members set email = 'seller@example.com', role = 'seller' where name = 'Rocío';
+    grant usage on schema public to authenticated;
+    grant select, insert, update on public.api_tokens to authenticated;`);
+  const id = async (n: string) => (await db.query<{ id: string }>("select id from team_members where name = $1", [n])).rows[0].id;
+  const flor = await id("Florencia");
+  const rocio = await id("Rocío");
+  let n = 0;
+  const insert = (memberId: string | null, team: boolean) =>
+    db.query("insert into api_tokens (member_id, is_team, name, token_hash, token_hint) values ($1, $2, 't', $3, 'abcd')", [memberId, team, `h${++n}`]);
+  const as = async (email: string, fn: () => Promise<unknown>) => {
+    await db.exec(`set role authenticated; set test.email = '${email}'`);
+    try {
+      return await fn();
+    } finally {
+      await db.exec("reset role");
+    }
+  };
+
+  it("equipo sin dueño y personal con dueño (no mezclados)", async () => {
+    await expect(insert(null, true)).resolves.toBeTruthy();
+    await expect(insert(flor, false)).resolves.toBeTruthy();
+    await expect(insert(flor, true)).rejects.toThrow(/api_tokens_owner_chk/);
+    await expect(insert(null, false)).rejects.toThrow(/api_tokens_owner_chk/);
+  });
+
+  it("RLS: admin crea y ve enlaces de equipo; vendedor no", async () => {
+    await as("admin@example.com", () => insert(null, true));
+    await as("seller@example.com", () => insert(rocio, false));
+    await expect(as("seller@example.com", () => insert(null, true))).rejects.toThrow(/row-level security/);
+    await expect(as("seller@example.com", () => insert(flor, false))).rejects.toThrow(/row-level security/);
+    const seen = (email: string) =>
+      as(email, async () => (await db.query<{ is_team: boolean; member_id: string | null }>("select is_team, member_id from api_tokens")).rows);
+    const admin = (await seen("admin@example.com")) as { is_team: boolean; member_id: string | null }[];
+    expect(admin.some((r) => r.is_team)).toBe(true);
+    expect(admin.every((r) => r.is_team || r.member_id === flor)).toBe(true);
+    const seller = (await seen("seller@example.com")) as { is_team: boolean; member_id: string | null }[];
+    expect(seller.length).toBeGreaterThan(0);
+    expect(seller.every((r) => !r.is_team && r.member_id === rocio)).toBe(true);
   });
 });

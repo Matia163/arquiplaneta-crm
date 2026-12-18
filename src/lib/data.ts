@@ -105,10 +105,11 @@ export function useMe() {
     queryKey: ["me"],
     queryFn: async () => {
       const { data } = await sb().auth.getUser();
-      const id = unwrap(await sb().rpc("current_member_id")) as string | null;
+      const [id, role] = await Promise.all([sb().rpc("current_member_id"), sb().rpc("current_member_role")]);
       return {
         email: data.user?.email ?? null,
-        memberId: id,
+        memberId: unwrap(id) as string | null,
+        role: unwrap(role) as "admin" | "ceo" | "seller" | null,
         mustChangePassword: data.user?.user_metadata?.must_change_password === true,
       };
     },
