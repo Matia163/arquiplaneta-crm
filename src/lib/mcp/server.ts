@@ -35,10 +35,12 @@ export async function resolveToken(token: string | null): Promise<Auth | null> {
   const sb = serviceClient();
   const r = await sb
     .from("api_tokens")
-    .select("id, is_team, member:team_members(id,name,active)")
+    // api_tokens tiene dos FK a team_members (member_id y created_by): hay que nombrar la relación.
+    .select("id, is_team, member:team_members!api_tokens_member_id_fkey(id,name,active)")
     .eq("token_hash", hashToken(token))
     .is("revoked_at", null)
     .maybeSingle();
+  if (r.error) console.error("resolveToken:", r.error.message);
   if (!r.data) return null;
   const member = r.data.member as unknown as { id: string; name: string; active: boolean } | null;
   let auth: Auth | null = null;
