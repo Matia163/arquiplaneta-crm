@@ -1,5 +1,6 @@
 "use client";
-import { AlertTriangle, ExternalLink, Merge, X } from "lucide-react";
+import { AlertTriangle, CalendarDays, CalendarPlus, ExternalLink, Merge, X } from "lucide-react";
+import { googleCalendarLink } from "@/lib/calendar";
 import { useEffect, useState } from "react";
 import {
   COUNTRIES,
@@ -157,11 +158,46 @@ function DrawerBody({ c, onClose }: { c: Contact; onClose: () => void }) {
             {txt("amount_quoted_usd", "Presupuestado", "number")}
             {txt("amount_contracted_usd", "Contratado", "number")}
             {txt("amount_invoiced_usd", "Facturado", "number")}
-            {txt("meeting_date", "Fecha reunión", "date")}
             {txt("quote_sent_date", "Fecha presupuesto", "date")}
-            {txt("loss_reason", "Motivo pérdida")}
+            <div className="col-span-2">{txt("loss_reason", "Motivo pérdida")}</div>
           </section>
         </details>
+
+        <section className="rounded-md border border-slate-200 p-3">
+          <div className="flex items-center justify-between">
+            <h3 className="flex items-center gap-1.5 text-sm font-semibold text-navy-900"><CalendarDays size={15} /> Reunión</h3>
+            {v("meeting_date") && (
+              <a
+                className="inline-flex items-center gap-1 text-xs text-upcoming hover:underline"
+                target="_blank"
+                rel="noreferrer"
+                href={googleCalendarLink(
+                  {
+                    ...c,
+                    meeting_date: v("meeting_date") as string,
+                    meeting_time: (v("meeting_time") as string | null) ?? null,
+                    stage_label: c.stage_label,
+                  },
+                  `${typeof window !== "undefined" ? window.location.origin : ""}/calendario?contacto=${c.id}`,
+                )}
+              >
+                <CalendarPlus size={13} /> Agregar a Google Calendar
+              </a>
+            )}
+          </div>
+          <div className="mt-2 grid grid-cols-2 gap-3">
+            {txt("meeting_date", "Fecha", "date")}
+            <label className="block text-xs font-medium text-slate-500">
+              Hora (vacío = todo el día)
+              <input
+                type="time"
+                className="input mt-1 w-full"
+                value={((v("meeting_time") as string | null) ?? "").slice(0, 5)}
+                onChange={(e) => set("meeting_time", e.target.value || null)}
+              />
+            </label>
+          </div>
+        </section>
 
         <details>
           <summary className="cursor-pointer text-sm font-semibold text-navy-900">Datos de la cuenta</summary>

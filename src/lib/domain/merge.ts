@@ -35,7 +35,7 @@ export const MERGE_FIELDS: { key: string; label: string; rule: Rule; raw?: strin
   { key: "last_review_date", label: "Fecha última revisión", rule: "max" },
   { key: "last_dem", label: "Último DEM", rule: "recent" },
   { key: "dem_sent_date", label: "Fecha envío DEM", rule: "max" },
-  { key: "meeting_date", label: "Fecha reunión", rule: "recent" },
+  { key: "meeting_date", label: "Fecha reunión", rule: "recent", raw: "meeting_time" },
   { key: "quote_sent_date", label: "Fecha presupuesto", rule: "recent" },
   { key: "quote_followup_date", label: "Seguimiento presupuesto", rule: "recent" },
   { key: "amount_quoted_usd", label: "Presupuestado USD", rule: "max" },

@@ -489,12 +489,13 @@ export const TOOLS: Tool[] = [
       proxima_accion: z.string().optional(),
       fecha_proxima_accion: z.string().optional(),
       fecha_reunion: z.string().optional(),
+      hora_reunion: z.string().regex(/^([01]?\d|2[0-3]):[0-5]\d$/, "Hora en formato HH:MM (24 h)").optional().describe("Hora de la reunión, HH:MM (24 h, hora de Uruguay). Sin hora = todo el día."),
       monto_presupuestado_usd: z.number().min(0).optional(),
       monto_contratado_usd: z.number().min(0).optional(),
       motivo_perdida: z.string().optional(),
     }),
     run: async (
-      a: { id: number; resultado: "frio" | "interes" | "reunion" | "presupuesto" | "ganado" | "perdido" | "no_prospecto"; resumen: string; mensaje_recibido?: string; prioridad?: string; proxima_accion?: string; fecha_proxima_accion?: string; fecha_reunion?: string; monto_presupuestado_usd?: number; monto_contratado_usd?: number; motivo_perdida?: string },
+      a: { id: number; resultado: "frio" | "interes" | "reunion" | "presupuesto" | "ganado" | "perdido" | "no_prospecto"; resumen: string; mensaje_recibido?: string; prioridad?: string; proxima_accion?: string; fecha_proxima_accion?: string; fecha_reunion?: string; hora_reunion?: string; monto_presupuestado_usd?: number; monto_contratado_usd?: number; motivo_perdida?: string },
       ctx,
     ) => {
       const c = await getContact(ctx, a.id);
@@ -519,7 +520,10 @@ export const TOOLS: Tool[] = [
       if (a.mensaje_recibido) patch.last_linkedin_message = `${String(c.full_name).split(" ")[0]}: ${a.mensaje_recibido}`;
       if (a.prioridad) patch.priority = normalizePriority(a.prioridad);
       else if (a.resultado === "interes" || a.resultado === "reunion" || a.resultado === "presupuesto") patch.priority = "caliente";
-      if (meeting) patch.meeting_date = meeting;
+      if (meeting) {
+        patch.meeting_date = meeting;
+        patch.meeting_time = a.hora_reunion ?? null;
+      }
       if (a.resultado === "presupuesto") patch.quote_sent_date = ctx.today;
       if (a.monto_presupuestado_usd !== undefined) patch.amount_quoted_usd = a.monto_presupuestado_usd;
       if (a.monto_contratado_usd !== undefined) patch.amount_contracted_usd = a.monto_contratado_usd;

@@ -34,6 +34,8 @@ export type Contact = {
   followups_done: number;
   followup_type: string | null;
   meeting_date: string | null;
+  /** HH:MM:SS o null (reunión de día completo). Viene de contacts (no está en v_contacts). */
+  meeting_time?: string | null;
   quote_sent_date: string | null;
   amount_quoted_usd: number | null;
   amount_contracted_usd: number | null;
@@ -61,7 +63,7 @@ export type ContactPatch = Partial<
     | "full_name" | "company" | "segment" | "country" | "owner_id" | "priority" | "stage_key" | "message_variant"
     | "linkedin_status" | "linkedin_url" | "operational_status" | "next_action" | "next_action_date"
     | "last_message_date" | "contact_info" | "followups_done" | "amount_quoted_usd" | "amount_contracted_usd"
-    | "amount_invoiced_usd" | "loss_reason" | "duplicate_flag" | "duplicate_note" | "meeting_date" | "quote_sent_date"
+    | "amount_invoiced_usd" | "loss_reason" | "duplicate_flag" | "duplicate_note" | "meeting_date" | "meeting_time" | "quote_sent_date"
   >
 >;
 
@@ -264,7 +266,47 @@ export function useContact(id: number | null) {
   return useQuery({
     queryKey: ["contacts", "one", id],
     enabled: id != null,
-    queryFn: async () => unwrap(await sb().from("v_contacts").select("*").eq("id", id!).single()) as Contact,
+    queryFn: async () => {
+      const [c, t] = await Promise.all([
+        sb().from("v_contacts").select("*").eq("id", id!).single(),
+        sb().from("contacts").select("meeting_time").eq("id", id!).maybeSingle(),
+      ]);
+      // meeting_time puede no existir si todavía no se corrió la migración del calendario.
+      return { ...(unwrap(c) as Contact), meeting_time: t.error ? null : (t.data?.meeting_time ?? null) };
+    },
+  });
+}
+
+export type Meeting = {
+  id: number;
+  full_name: string;
+  company: string | null;
+  meeting_date: string;
+  meeting_time: string | null;
+  owner_id: string | null;
+  stage_key: StageKey;
+  next_action: string | null;
+  linkedin_url: string | null;
+  contact_info: string | null;
+};
+
+/** Reuniones entre dos fechas (inclusive), opcionalmente de un responsable. */
+export function useMeetings(from: string, to: string, owner?: string) {
+  return useQuery({
+    queryKey: ["contacts", "meetings", from, to, owner ?? ""],
+    queryFn: async () => {
+      let q = sb()
+        .from("contacts")
+        .select("id,full_name,company,meeting_date,meeting_time,owner_id,stage_key,next_action,linkedin_url,contact_info")
+        .gte("meeting_date", from)
+        .lte("meeting_date", to)
+        .order("meeting_date")
+        .order("meeting_time", { nullsFirst: true })
+        .limit(2000);
+      if (owner) q = q.eq("owner_id", owner);
+      return unwrap(await q) as Meeting[];
+    },
+    placeholderData: keepPreviousData,
   });
 }
 

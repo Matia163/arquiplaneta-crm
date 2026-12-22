@@ -2,6 +2,7 @@
 import clsx from "clsx";
 import {
   CalendarCheck,
+  CalendarDays,
   ClipboardList,
   Flame,
   KeyRound,
@@ -23,6 +24,7 @@ const NAV = [
   { href: "/tablero", label: "Tablero", icon: LayoutDashboard },
   { href: "/prioridades", label: "Prioridades CEO", icon: Flame },
   { href: "/agenda", label: "Agenda de hoy", icon: CalendarCheck },
+  { href: "/calendario", label: "Calendario", icon: CalendarDays },
   { href: "/seguimientos", label: "Seguimientos", icon: Repeat },
   { href: "/invitaciones", label: "Invitaciones", icon: UserPlus },
   { href: "/contactos", label: "Contactos", icon: Users },

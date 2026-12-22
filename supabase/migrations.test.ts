@@ -246,4 +246,24 @@ describe("enlaces del conector IA (personal / equipo)", async () => {
     // Unir de nuevo el mismo: error claro
     await expect(as("admin@example.com", () => db.query("select merge_contacts($1, $2)", [keep, drop]))).rejects.toThrow(/ya se unió/);
   });
+
+  it("unir contactos también lleva la hora de reunión (columnas tomadas de la tabla)", async () => {
+    const a = (await db.query<{ id: number }>("insert into contacts (full_name) values ('Hora A') returning id")).rows[0].id;
+    const b = (await db.query<{ id: number }>("insert into contacts (full_name, meeting_date, meeting_time) values ('Hora B', '2030-05-06', '15:30') returning id")).rows[0].id;
+    await as("admin@example.com", () =>
+      db.query("select merge_contacts($1, $2, $3)", [a, b, JSON.stringify({ meeting_date: "2030-05-06", meeting_time: "15:30:00", search: "no", created_at: "2000-01-01" })]));
+    const r = (await db.query<{ meeting_date: string; meeting_time: string; created_at: Date }>("select meeting_date::text, meeting_time::text, created_at from contacts where id = $1", [a])).rows[0];
+    expect(r).toMatchObject({ meeting_date: "2030-05-06", meeting_time: "15:30:00" });
+    expect(new Date(r.created_at).getFullYear()).toBeGreaterThan(2000); // columnas de sistema no se tocan
+  });
+
+  it("enlaces de calendario: cada uno ve y crea solo los suyos", async () => {
+    const ins = (member: string, hash: string) =>
+      db.query("insert into calendar_feeds (member_id, scope, token_hash, token_hint) values ($1, 'mine', $2, 'abcd')", [member, hash]);
+    await as("admin@example.com", () => ins(flor, "cal1"));
+    await as("seller@example.com", () => ins(rocio, "cal2"));
+    await expect(as("seller@example.com", () => ins(flor, "cal3"))).rejects.toThrow(/row-level security/);
+    const seen = (await as("seller@example.com", async () => (await db.query<{ token_hash: string }>("select token_hash from calendar_feeds")).rows)) as { token_hash: string }[];
+    expect(seen.map((r) => r.token_hash)).toEqual(["cal2"]);
+  });
 });

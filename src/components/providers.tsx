@@ -51,6 +51,9 @@ export function Providers({ children }: { children: React.ReactNode }) {
   const [contactId, setContactId] = useState<number | null>(null);
   useEffect(() => {
     setOwnerState(localStorage.getItem("crm.owner") ?? "");
+    // Enlace directo a un contacto (p. ej. desde un evento de Google Calendar): ?contacto=123
+    const id = Number(new URLSearchParams(window.location.search).get("contacto"));
+    if (Number.isInteger(id) && id > 0) setContactId(id);
   }, []);
   const setOwner = (v: string) => {
     setOwnerState(v);
