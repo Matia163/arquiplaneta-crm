@@ -95,7 +95,7 @@ export function ActionDialog({ contact, mode, onClose }: { contact: Contact; mod
         </label>
         <div>
           <label className="block text-xs font-medium text-slate-500">
-            Fecha
+            Prox. vto.
             <input type="date" className="input mt-1 w-full" value={nextDate} onChange={(e) => setNextDate(e.target.value)} />
           </label>
           <div className="mt-2 flex flex-wrap gap-1.5">

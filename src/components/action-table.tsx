@@ -37,7 +37,8 @@ export function ActionTable({
               {cols.includes("stage") && <th className="th">Etapa</th>}
               {cols.includes("priority") && <th className="th">Prior.</th>}
               {cols.includes("status") && <th className="th">Estado</th>}
-              {cols.includes("date") && <th className="th">Fecha</th>}
+              {cols.includes("date") && <th className="th">Prox. vto.</th>}
+              {cols.includes("date") && <th className="th" title="Fecha de carga del contacto">Fecha</th>}
               {cols.includes("overdue") && <th className="th text-right">Atraso</th>}
               {cols.includes("linkedin") && <th className="th">LinkedIn</th>}
               {cols.includes("action") && <th className="th">Próxima acción</th>}
@@ -59,6 +60,7 @@ export function ActionTable({
                 {cols.includes("priority") && <td className="td"><PriorityBadge p={c.priority} /></td>}
                 {cols.includes("status") && <td className="td"><AgendaBadge status={c.agenda_status} /></td>}
                 {cols.includes("date") && <td className="td whitespace-nowrap tabular-nums">{fmtDate(c.next_action_date)}</td>}
+                {cols.includes("date") && <td className="td whitespace-nowrap tabular-nums text-xs text-slate-500">{fmtDate(c.created_on)}</td>}
                 {cols.includes("overdue") && (
                   <td className={`td text-right tabular-nums ${c.days_overdue > 0 ? "font-semibold text-overdue" : "text-slate-400"}`}>
                     {c.days_overdue > 0 ? `${c.days_overdue} d` : "—"}

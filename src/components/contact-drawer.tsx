@@ -19,7 +19,7 @@ const FIELD_LABEL: Record<string, string> = {
   priority: "Prioridad",
   owner_id: "Responsable",
   next_action: "Próxima acción",
-  next_action_date: "Fecha próx. acción",
+  next_action_date: "Prox. vto.",
   linkedin_status: "Estado LinkedIn",
   message_variant: "Variante",
   amount_quoted_usd: "Presupuestado USD",
@@ -136,7 +136,7 @@ function DrawerBody({ c, onClose }: { c: Contact; onClose: () => void }) {
           {sel("owner_id", "Responsable", (team ?? []).map((t) => ({ value: t.id, label: t.name })))}
           {sel("message_variant", "Variante primer mensaje", VARIANTS.map((x) => ({ value: x.key, label: x.label })))}
           <div className="col-span-2">{txt("next_action", "Próxima acción")}</div>
-          {txt("next_action_date", "Fecha próxima acción", "date")}
+          {txt("next_action_date", "Prox. vto.", "date")}
           {sel("linkedin_status", "Estado LinkedIn", LINKEDIN_STATUSES.map((x) => ({ value: x.key, label: x.label })))}
           {txt("last_message_date", "Fecha último mensaje", "date")}
           {txt("followups_done", "Seguimientos realizados", "number")}
@@ -171,7 +171,7 @@ function DrawerBody({ c, onClose }: { c: Contact; onClose: () => void }) {
             <dt>Etapa original (Excel)</dt><dd className="text-slate-700">{c.stage_raw ?? "—"}</dd>
             <dt>Fuente</dt><dd className="text-slate-700">{c.source ?? "—"}</dd>
             <dt>Mes última actividad</dt><dd className="text-slate-700">{c.last_activity_month ?? "—"}</dd>
-            <dt>Fecha alta</dt><dd className="text-slate-700">{fmtDate(c.created_on)}</dd>
+            <dt>Fecha (carga)</dt><dd className="text-slate-700">{fmtDate(c.created_on)}</dd>
             <dt>Tipo de seguimiento</dt><dd className="text-slate-700">{c.followup_type ?? "—"}</dd>
           </dl>
         </details>
