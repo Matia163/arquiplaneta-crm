@@ -28,7 +28,7 @@ export default function ImportarPage() {
   const [progress, setProgress] = useState<{ step: string; pct: number } | null>(null);
 
   // Todo corre en el navegador y guarda directo en Supabase con la sesión del usuario (RLS: admin/CEO),
-  // así la importación no depende del límite de tiempo de las funciones de Netlify.
+  // así la importación no depende del límite de tiempo de las funciones del servidor.
   async function send(dryRun: boolean) {
     if (!file) return;
     if (file.size > 25 * 1024 * 1024) {

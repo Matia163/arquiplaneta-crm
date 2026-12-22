@@ -1,8 +1,0 @@
-[build]
-  command = "npm run build"
-  publish = ".next"
-
-[build.environment]
-  NODE_VERSION = "22"
-  # Los tests de reconciliación necesitan el Excel local; en Netlify solo se compila.
-  NEXT_TELEMETRY_DISABLED = "1"
