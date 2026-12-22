@@ -15,6 +15,25 @@ export type PersistResult = {
 
 const key = (s: string) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();
 
+/**
+ * Los IDs provisorios (filas sin ID válido o con ID repetido) se mueven por encima del mayor ID de la base y del archivo,
+ * para que nunca pisen un contacto existente (ej. uno creado en la app después de exportar el Excel).
+ * También corrige las referencias de duplicado que apuntaban al ID provisorio.
+ */
+export function assignIds(contacts: ContactRow[], existingIds: Iterable<number>): ContactRow[] {
+  let next = 0;
+  for (const id of existingIds) next = Math.max(next, id);
+  for (const c of contacts) if (!c.id_generated) next = Math.max(next, c.id);
+  const remap = new Map<number, number>();
+  const out = contacts.map((c) => {
+    if (!c.id_generated) return c;
+    const id = ++next;
+    remap.set(c.id, id);
+    return { ...c, id };
+  });
+  return remap.size ? out.map((c) => (c.duplicate_of != null && remap.has(c.duplicate_of) ? { ...c, duplicate_of: remap.get(c.duplicate_of)! } : c)) : out;
+}
+
 export async function persistImport(
   sb: SupabaseClient,
   report: ImportReport,
@@ -45,13 +64,14 @@ export async function persistImport(
     data.forEach((r) => existing.add(Number(r.id)));
     if (data.length < 1000) break;
   }
+  const contacts = assignIds(report.contacts, existing);
 
   const { data: batch, error: bErr } = await sb
     .from("import_batches")
     .insert({
       file_name: meta.fileName,
       imported_by: meta.importedBy ?? null,
-      rows_total: report.contacts.length,
+      rows_total: contacts.length,
       stats: report.stats,
       warnings: report.warnings.slice(0, 500),
     })
@@ -59,7 +79,7 @@ export async function persistImport(
     .single();
   if (bErr) throw bErr;
 
-  const ids = new Set(report.contacts.map((c) => c.id));
+  const ids = new Set(contacts.map((c) => c.id));
   const toDb = (c: ContactRow, withDupRef: boolean) => ({
     id: c.id,
     full_name: c.full_name,
@@ -108,14 +128,14 @@ export async function persistImport(
     import_batch_id: batch.id,
   });
 
-  for (let i = 0; i < report.contacts.length; i += CHUNK) {
-    progress(`Guardando contactos ${i + 1}–${Math.min(i + CHUNK, report.contacts.length)}`, 5 + Math.round((i / report.contacts.length) * 70));
-    const rows = report.contacts.slice(i, i + CHUNK).map((c) => toDb(c, false));
+  for (let i = 0; i < contacts.length; i += CHUNK) {
+    progress(`Guardando contactos ${i + 1}–${Math.min(i + CHUNK, contacts.length)}`, 5 + Math.round((i / contacts.length) * 70));
+    const rows = contacts.slice(i, i + CHUNK).map((c) => toDb(c, false));
     const { error } = await sb.from("contacts").upsert(rows, { onConflict: "id" });
     if (error) throw new Error(`Contactos ${i + 1}-${i + rows.length}: ${error.message}`);
   }
   progress("Vinculando duplicados", 78);
-  const dupRows = report.contacts.filter((c) => c.duplicate_of && ids.has(c.duplicate_of) && c.duplicate_of !== c.id);
+  const dupRows = contacts.filter((c) => c.duplicate_of && ids.has(c.duplicate_of) && c.duplicate_of !== c.id);
   await Promise.all(
     dupRows.map(async (c) => {
       const { error } = await sb.from("contacts").update({ duplicate_of: c.duplicate_of }).eq("id", c.id);
@@ -133,7 +153,7 @@ export async function persistImport(
     data.forEach((r) => withNote.add(Number(r.contact_id)));
     if (data.length < 1000) break;
   }
-  const notes = report.contacts
+  const notes = contacts
     .filter((c) => c.import_note && !withNote.has(c.id))
     .map((c) => ({ contact_id: c.id, body: c.import_note!, kind: "import" as const }));
   for (let i = 0; i < notes.length; i += CHUNK) {
@@ -159,8 +179,8 @@ export async function persistImport(
     if (error) throw error;
   }
 
-  const inserted = report.contacts.filter((c) => !existing.has(c.id)).length;
-  const updated = report.contacts.length - inserted;
+  const inserted = contacts.filter((c) => !existing.has(c.id)).length;
+  const updated = contacts.length - inserted;
   await sb.from("import_batches").update({ rows_inserted: inserted, rows_updated: updated }).eq("id", batch.id);
   progress("Listo", 100);
 

@@ -15,21 +15,28 @@ export const useScope = () => useContext(ScopeCtx);
 function RealtimeBridge() {
   const qc = useQueryClient();
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pending = useRef(new Set<string>());
   useEffect(() => {
     const sb = supabaseBrowser();
-    const bump = (keys: string[][]) => {
+    // Agrupa ráfagas de eventos (ej. una importación) en una sola recarga, sin perder ninguna clave.
+    const bump = (...keys: string[]) => {
+      keys.forEach((k) => pending.current.add(k));
       if (timer.current) clearTimeout(timer.current);
-      timer.current = setTimeout(() => keys.forEach((k) => qc.invalidateQueries({ queryKey: k })), 250);
+      timer.current = setTimeout(() => {
+        const ks = [...pending.current];
+        pending.current.clear();
+        ks.forEach((k) => qc.invalidateQueries({ queryKey: [k] }));
+      }, 250);
     };
     const ch = sb
       .channel("crm-live")
-      .on("postgres_changes", { event: "*", schema: "public", table: "contacts" }, () =>
-        bump([["contacts"], ["view"]]),
-      )
-      .on("postgres_changes", { event: "*", schema: "public", table: "daily_logs" }, () => bump([["view"], ["daily"]]))
-      .on("postgres_changes", { event: "*", schema: "public", table: "contact_notes" }, () => bump([["notes"]]))
+      // El control diario cuenta contactos cargados: también depende de contacts.
+      .on("postgres_changes", { event: "*", schema: "public", table: "contacts" }, () => bump("contacts", "view", "daily"))
+      .on("postgres_changes", { event: "*", schema: "public", table: "daily_logs" }, () => bump("view", "daily"))
+      .on("postgres_changes", { event: "*", schema: "public", table: "contact_notes" }, () => bump("notes"))
       .subscribe();
     return () => {
+      if (timer.current) clearTimeout(timer.current);
       sb.removeChannel(ch);
     };
   }, [qc]);

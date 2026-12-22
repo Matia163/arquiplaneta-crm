@@ -2,6 +2,8 @@
 import clsx from "clsx";
 import { PRIORITY_LABEL, type AgendaStatus, type Priority } from "@/lib/domain/catalog";
 
+export { addDaysISO, addWorkdaysISO, todayISO } from "@/lib/domain/dates";
+
 export const fmtDate = (iso: string | null | undefined) => {
   if (!iso) return "—";
   const [y, m, d] = iso.slice(0, 10).split("-");
@@ -14,26 +16,6 @@ export const fmtInt = (n: number | string | null | undefined) =>
 export const fmtUsd = (n: number | string | null | undefined) =>
   `USD ${Number(n ?? 0).toLocaleString("es-UY", { maximumFractionDigits: 0 })}`;
 
-export function todayISO(): string {
-  // Fecha local de Montevideo (coincide con crm_today() en la base)
-  return new Intl.DateTimeFormat("en-CA", { timeZone: "America/Montevideo" }).format(new Date());
-}
-export function addDaysISO(iso: string, days: number) {
-  const d = new Date(`${iso}T12:00:00Z`);
-  d.setUTCDate(d.getUTCDate() + days);
-  return d.toISOString().slice(0, 10);
-}
-/** Suma días hábiles (lun-vie). */
-export function addWorkdaysISO(iso: string, days: number) {
-  const d = new Date(`${iso}T12:00:00Z`);
-  let left = days;
-  while (left > 0) {
-    d.setUTCDate(d.getUTCDate() + 1);
-    const wd = d.getUTCDay();
-    if (wd !== 0 && wd !== 6) left--;
-  }
-  return d.toISOString().slice(0, 10);
-}
 
 const AGENDA_STYLE: Record<AgendaStatus, string> = {
   Vencida: "bg-red-50 text-overdue ring-red-200",

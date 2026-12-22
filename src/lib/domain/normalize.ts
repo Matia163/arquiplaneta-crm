@@ -82,11 +82,10 @@ export function normalizePriority(raw: unknown): Priority | null {
 export function normalizeVariant(raw: unknown): Variant | null {
   const v = lower(str(raw));
   if (!v) return null;
-  if (v.startsWith("test a")) return "test_a";
-  if (v.startsWith("test b")) return "test_b";
-  if (v.startsWith("test c")) return "test_c";
   if (v.startsWith("previo")) return "previo";
-  return null;
+  // "TEST A", "test-b", "Test C · …" o solo la letra
+  const m = v.match(/^(?:test\s*[-_]?\s*)?([abc])(?![a-z])/);
+  return m ? (`test_${m[1]}` as Variant) : null;
 }
 
 export function normalizeLinkedin(raw: unknown): LinkedinStatus | null {
@@ -114,7 +113,7 @@ function validYMD(y: number, m: number, d: number) {
 }
 
 /** Serial de Excel (sistema 1900) → 'YYYY-MM-DD'. */
-export function excelSerialToISO(serial: number): string | null {
+function excelSerialToISO(serial: number): string | null {
   if (!Number.isFinite(serial) || serial < 20000 || serial > 80000) return null;
   const ms = Math.round((Math.floor(serial) - 25569) * 86400000);
   const d = new Date(ms);
@@ -135,7 +134,7 @@ export function normalizeDate(raw: unknown): string | null {
     const [y, mo, d] = [+m[1], +m[2], +m[3]];
     return validYMD(y, mo, d) ? iso(y, mo, d) : null;
   }
-  m = s.match(/^(\d{1,2})[/.-](\d{1,2})[/.-](\d{2,4})$/);
+  m = s.match(/^(\d{1,2})[/.-](\d{1,2})[/.-](\d{2,4})(?:[\sT]+\d{1,2}:\d{2}(?::\d{2})?)?$/);
   if (m) {
     const d = +m[1], mo = +m[2];
     let y = +m[3];
@@ -168,8 +167,12 @@ export function normalizeMoney(raw: unknown): number | null {
   if (typeof raw === "number") return Number.isFinite(raw) ? raw : null;
   const s = str(raw).replace(/[^\d,.-]/g, "");
   if (!s) return null;
-  // "1.234,56" → 1234.56 ; "1,234.56" → 1234.56
-  const normalized = /,\d{1,2}$/.test(s) ? s.replace(/\./g, "").replace(",", ".") : s.replace(/,/g, "");
+  // "1.234,56" → 1234.56 ; "1,234.56" → 1234.56 ; "1.234" / "1.234.567" (miles con punto) → 1234 / 1234567
+  const normalized = /,\d{1,2}$/.test(s)
+    ? s.replace(/\./g, "").replace(",", ".")
+    : /^-?\d{1,3}(\.\d{3})+$/.test(s)
+      ? s.replace(/\./g, "")
+      : s.replace(/,/g, "");
   const n = Number(normalized);
   return Number.isFinite(n) ? n : null;
 }
@@ -191,8 +194,21 @@ export function dedupeKey(s: string | null | undefined): string {
     .trim();
 }
 
+/** Identificador del perfil en una URL de LinkedIn ("…/in/juan-perez-123/?trk=x" → "juan-perez-123"). */
+export function linkedinSlug(url: string | null | undefined): string | null {
+  const m = str(url).match(/linkedin\.com\/in\/([^/?#\s]+)/i);
+  if (!m) return null;
+  let s = m[1];
+  try {
+    s = decodeURIComponent(s);
+  } catch {
+    /* URL mal codificada: se usa tal cual */
+  }
+  return s.toLowerCase() || null;
+}
+
 /** Extrae ID referido en textos tipo "Sí: ya existe como ID 816 (...)". */
 export function referencedId(note: string | null | undefined): number | null {
-  const m = str(note).match(/ID\s*(\d+)/i);
+  const m = str(note).match(/\bID\b[\s:#]*(\d+)/i);
   return m ? Number(m[1]) : null;
 }

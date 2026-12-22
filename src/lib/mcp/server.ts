@@ -2,6 +2,7 @@
 import { createHash } from "node:crypto";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod";
+import { todayISO } from "../domain/dates";
 import { findMember, TOOLS, type ToolCtx } from "./tools";
 
 const SUPPORTED = ["2025-06-18", "2025-03-26", "2024-11-05"];
@@ -51,7 +52,6 @@ export async function resolveToken(token: string | null): Promise<Auth | null> {
   return auth;
 }
 
-const todayMvd = () => new Intl.DateTimeFormat("en-CA", { timeZone: "America/Montevideo" }).format(new Date());
 
 const toolList = (auth: Auth) =>
   TOOLS.map((t) => {
@@ -89,7 +89,7 @@ async function dispatch(msg: JsonRpc, auth: Auth): Promise<unknown> {
         protocolVersion: SUPPORTED.includes(requested) ? requested : SUPPORTED[0],
         capabilities: { tools: { listChanged: false } },
         serverInfo: { name: "arquiplaneta-crm", title: "ARQUIPLANETA CRM", version: "1.1.0" },
-        instructions: `${INSTRUCTIONS}\n${who}\nHoy: ${todayMvd()}.`,
+        instructions: `${INSTRUCTIONS}\n${who}\nHoy: ${todayISO()}.`,
       };
     }
     case "ping":
@@ -106,7 +106,7 @@ async function dispatch(msg: JsonRpc, auth: Auth): Promise<unknown> {
       try {
         let member = auth.member;
         if (auth.team) {
-          const base: ToolCtx = { sb: serviceClient(), member: null, today: todayMvd() };
+          const base: ToolCtx = { sb: serviceClient(), member: null, today: todayISO() };
           const who = typeof hechoPor === "string" && hechoPor.trim() ? await findMember(base, hechoPor) : null;
           if (who && !who.match) {
             return toolError(`"${hechoPor}" no es integrante del equipo. Opciones: ${who.options.join(", ")}. Preguntale al usuario quién está trabajando.`);
@@ -119,7 +119,7 @@ async function dispatch(msg: JsonRpc, auth: Auth): Promise<unknown> {
           }
           member = who?.match ? { id: who.match.id, name: who.match.name } : null;
         }
-        const ctx: ToolCtx = { sb: serviceClient(member?.id), member, today: todayMvd() };
+        const ctx: ToolCtx = { sb: serviceClient(member?.id), member, today: todayISO() };
         const out = await tool.run(parsed.data as never, ctx);
         return { content: [{ type: "text", text: JSON.stringify(out, null, 1) }], structuredContent: out };
       } catch (e) {

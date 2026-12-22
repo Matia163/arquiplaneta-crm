@@ -4,6 +4,7 @@ import * as XLSX from "xlsx";
 import { STAGES, type Country, type LinkedinStatus, type Priority, type Segment, type StageKey, type Variant } from "../domain/catalog";
 import {
   dedupeKey,
+  linkedinSlug,
   normalizeCountry,
   normalizeDate,
   normalizeInt,
@@ -19,6 +20,8 @@ import {
 
 export type ContactRow = {
   id: number;
+  /** El archivo no traía un ID válido/único: el ID es provisorio y se reasigna al guardar (nunca pisa uno existente). */
+  id_generated: boolean;
   full_name: string;
   company: string | null;
   segment: Segment;
@@ -116,7 +119,7 @@ const HEADERS: Record<string, string[]> = {
   linkedin_status: ["estado linkedin"],
   last_review_date: ["fecha ultima revision"],
   operational_status: ["estado operativo"],
-  duplicate: ["posible duplicado"],
+  duplicate: ["posible duplicado", "duplicado"],
   linkedin_url: ["url perfil", "url linkedin", "linkedin"],
   created_on: ["fecha alta"],
   followups_done: ["seguimientos realizados"],
@@ -205,7 +208,7 @@ export function parseWorkbook(data: ArrayBuffer | Uint8Array, opts: { fileName?:
   let nextFreeId = 0;
   for (const r of rows.slice(headerIdx + 1)) {
     const n = Number(get(r, "id"));
-    if (Number.isFinite(n)) nextFreeId = Math.max(nextFreeId, n);
+    if (Number.isInteger(n) && n > 0) nextFreeId = Math.max(nextFreeId, n);
   }
 
   rows.slice(headerIdx + 1).forEach((r, i) => {
@@ -216,11 +219,12 @@ export function parseWorkbook(data: ArrayBuffer | Uint8Array, opts: { fileName?:
       return;
     }
     stats.rows++;
-    let id = Number(get(r, "id"));
-    if (!Number.isInteger(id) || id <= 0 || seenIds.has(id)) {
-      const newId = ++nextFreeId;
-      warnings.push({ row: rowNum, field: "id", value: String(get(r, "id") ?? ""), message: `ID inválido o repetido; asignado ${newId}` });
-      id = newId;
+    const rawId = get(r, "id");
+    let id = rawId == null || String(rawId).trim() === "" ? Number.NaN : Number(rawId);
+    const idGenerated = !Number.isInteger(id) || id <= 0 || seenIds.has(id);
+    if (idGenerated) {
+      id = ++nextFreeId;
+      warnings.push({ row: rowNum, field: "id", value: String(rawId ?? ""), message: "ID vacío, inválido o repetido; se asigna uno nuevo al guardar" });
     }
     seenIds.add(id);
 
@@ -249,6 +253,7 @@ export function parseWorkbook(data: ArrayBuffer | Uint8Array, opts: { fileName?:
 
     contacts.push({
       id,
+      id_generated: idGenerated,
       full_name: name,
       company: text(get(r, "company")),
       segment: normalizeSegment(get(r, "segment")),
@@ -300,7 +305,7 @@ export function parseWorkbook(data: ArrayBuffer | Uint8Array, opts: { fileName?:
   for (const c of contacts) {
     const keys = [
       c.company ? `nc:${dedupeKey(c.full_name)}|${dedupeKey(c.company)}` : null,
-      c.linkedin_url ? `url:${c.linkedin_url.toLowerCase().replace(/\/+$/, "")}` : null,
+      linkedinSlug(c.linkedin_url) ? `url:${linkedinSlug(c.linkedin_url)}` : null,
     ].filter(Boolean) as string[];
     for (const k of keys) {
       const first = byKey.get(k);
@@ -331,8 +336,10 @@ function parseDailyLogs(wb: XLSX.WorkBook, warnings: ImportWarning[]): DailyLogR
     const d = normalizeDate(r[0]);
     const who = text(r[1]);
     if (!d || !who) return;
-    if (r[2] == null || r[2] === "") {
-      warnings.push({ row: h + i + 2, field: "control_diario", value: who, message: "Fila sin solicitudes nuevas; se omite" });
+    // Las solicitudes nuevas ahora se cuentan solas: se importa la fila aunque esa columna venga vacía,
+    // pero se omite si no trae ningún dato.
+    if (r.slice(2, 10).every((v) => v == null || v === "")) {
+      warnings.push({ row: h + i + 2, field: "control_diario", value: who, message: "Fila sin datos; se omite" });
       return;
     }
     out.push({

@@ -19,7 +19,7 @@ export const STAGE_BY_KEY = Object.fromEntries(STAGES.map((s) => [s.key, s])) as
   StageKey,
   (typeof STAGES)[number]
 >;
-export const stageCode = (k: StageKey) => STAGE_BY_KEY[k].code;
+const stageCode = (k: StageKey) => STAGE_BY_KEY[k].code;
 export const isResponse = (k: StageKey) => stageCode(k) >= 3 && stageCode(k) <= 7;
 export const isOpportunity = (k: StageKey) => stageCode(k) >= 4 && stageCode(k) <= 7;
 export const isClosed = (k: StageKey) => stageCode(k) >= 7;
@@ -35,8 +35,6 @@ export type Priority = (typeof PRIORITIES)[number]["key"];
 export const PRIORITY_LABEL: Record<Priority, string> = Object.fromEntries(
   PRIORITIES.map((p) => [p.key, p.label]),
 ) as Record<Priority, string>;
-export const priorityRank = (p: Priority | null | undefined) =>
-  p ? PRIORITIES.find((x) => x.key === p)!.rank : 9;
 
 export const VARIANTS = [
   { key: "test_a", label: "TEST A — Dolor operativo" },
@@ -104,4 +102,3 @@ export const AGENDA_STATUSES = [
 ] as const;
 export type AgendaStatus = (typeof AGENDA_STATUSES)[number];
 
-export const TIMEZONE = "America/Montevideo";

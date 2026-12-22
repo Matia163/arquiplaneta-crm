@@ -242,8 +242,8 @@ export function usePossibleDuplicates(c: Contact | undefined) {
   });
 }
 
-export type Note = { id: number; body: string; kind: string; created_at: string; author_id: string | null };
-export type ContactEvent = { id: number; field: string; old_value: string | null; new_value: string | null; created_at: string; actor_id: string | null };
+type Note = { id: number; body: string; kind: string; created_at: string; author_id: string | null };
+type ContactEvent = { id: number; field: string; old_value: string | null; new_value: string | null; created_at: string; actor_id: string | null };
 
 export function useNotes(contactId: number | null) {
   return useQuery({
@@ -260,6 +260,10 @@ export function useNotes(contactId: number | null) {
 }
 
 // ---------- Mutaciones ----------
+// Solo lo que depende de contactos (no equipo, sesión ni enlaces de IA).
+const CONTACT_KEYS = ["contacts", "view", "notes", "daily"];
+const invalidateContacts = (qc: ReturnType<typeof useQueryClient>) =>
+  Promise.all(CONTACT_KEYS.map((k) => qc.invalidateQueries({ queryKey: [k] })));
 export function useUpdateContact() {
   const qc = useQueryClient();
   return useMutation({
@@ -273,7 +277,7 @@ export function useUpdateContact() {
         if (n.error) throw new Error(n.error.message);
       }
     },
-    onSuccess: () => qc.invalidateQueries(),
+    onSuccess: () => invalidateContacts(qc),
   });
 }
 
@@ -293,6 +297,6 @@ export function useCreateContact() {
   return useMutation({
     mutationFn: async (c: ContactPatch & { full_name: string }) =>
       (unwrap(await sb().from("contacts").insert(c).select("id").single()) as { id: number }).id,
-    onSuccess: () => qc.invalidateQueries(),
+    onSuccess: () => invalidateContacts(qc),
   });
 }
