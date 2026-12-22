@@ -6,14 +6,14 @@ import { useMe, useTeam } from "@/lib/data";
 import { supabaseBrowser } from "@/lib/supabase/client";
 
 type Log = {
-  id: number; log_date: string; member_id: string; member_name: string; new_requests: number; replies_handled: number;
+  id: number | null; reported: boolean; log_date: string; member_id: string; member_name: string; new_requests: number; replies_handled: number;
   followups_sent: number; critical_pending: number; overtime_hours: number; notes: string | null; goal_snapshot: number;
   goal_pct: number; goal_met: boolean;
 };
 type TeamDay = { log_date: string; new_requests: number; team_goal: number; team_goal_pct: number; members_reported: number; replies_handled: number; followups_sent: number };
 
+// "Solicitudes nuevas" no se carga: se cuenta sola (contactos cargados ese día por responsable).
 const FIELDS = [
-  ["new_requests", "Solicitudes nuevas"],
   ["replies_handled", "Respuestas atendidas"],
   ["followups_sent", "Seguimientos enviados"],
   ["critical_pending", "Pendientes críticos"],
@@ -50,7 +50,9 @@ export default function ControlDiarioPage() {
     },
   });
 
-  const existing = logs.data?.find((l) => l.log_date === date && l.member_id === member);
+  const row = logs.data?.find((l) => l.log_date === date && l.member_id === member);
+  const existing = row?.reported ? row : undefined;
+  const autoRequests = row?.new_requests ?? 0;
   useEffect(() => {
     setForm(
       existing
@@ -70,13 +72,16 @@ export default function ControlDiarioPage() {
   });
 
   const goal = team?.find((t) => t.id === member)?.daily_request_goal ?? 0;
-  const myPct = goal ? Number(form.new_requests || 0) / goal : 0;
+  const myPct = goal ? autoRequests / goal : 0;
   const day = teamDays.data?.find((d) => d.log_date === date);
   const dayLogs = logs.data?.filter((l) => l.log_date === date) ?? [];
 
   return (
     <>
-      <PageHeader title="Control diario" subtitle="Carga rápida por responsable. Meta individual = solicitudes nuevas confirmadas por día hábil." />
+      <PageHeader
+        title="Control diario"
+        subtitle="Las solicitudes nuevas se cuentan solas: contactos cargados ese día con esa persona como responsable. El resto se carga a mano."
+      />
       <div className="grid gap-6 xl:grid-cols-[420px_1fr]">
         <form
           className="card space-y-3 p-5"
@@ -97,6 +102,13 @@ export default function ControlDiarioPage() {
                 {team?.filter((t) => t.active).map((t) => <option key={t.id} value={t.id}>{t.name} (meta {t.daily_request_goal})</option>)}
               </select>
             </label>
+            <div className="col-span-2 flex items-center justify-between rounded-md border border-slate-200 bg-slate-50 px-3 py-2">
+              <div>
+                <div className="text-xs font-medium text-slate-500">Solicitudes nuevas</div>
+                <div className="text-[11px] text-slate-400">Automático · contactos cargados ese día</div>
+              </div>
+              <span className="text-2xl font-semibold tabular-nums text-navy-900">{member ? autoRequests : "—"}</span>
+            </div>
             {FIELDS.map(([k, l]) => (
               <label key={k} className="text-xs font-medium text-slate-500">
                 {l}
@@ -146,13 +158,13 @@ export default function ControlDiarioPage() {
                   return (
                     <tr key={t.id} className="cursor-pointer hover:bg-slate-50" onClick={() => setMember(t.id)}>
                       <td className="td font-medium">{t.name}</td>
-                      <td className="td text-right tabular-nums">{l ? l.new_requests : <span className="text-slate-400">sin carga</span>}</td>
+                      <td className="td text-right tabular-nums">{l?.new_requests ?? 0}</td>
                       <td className="td text-right tabular-nums text-slate-500">{l?.goal_snapshot ?? t.daily_request_goal}</td>
-                      <td className={`td text-right font-semibold tabular-nums ${l?.goal_met ? "text-ok" : l ? "text-overdue" : "text-slate-300"}`}>{l ? fmtPct(l.goal_pct, 0) : "—"}</td>
-                      <td className="td text-right tabular-nums">{l?.replies_handled ?? "—"}</td>
-                      <td className="td text-right tabular-nums">{l?.followups_sent ?? "—"}</td>
-                      <td className="td text-right tabular-nums">{l?.critical_pending ?? "—"}</td>
-                      <td className="td text-right tabular-nums">{l?.overtime_hours ?? "—"}</td>
+                      <td className={`td text-right font-semibold tabular-nums ${l?.goal_met ? "text-ok" : "text-overdue"}`}>{fmtPct(l?.goal_pct ?? 0, 0)}</td>
+                      <td className="td text-right tabular-nums">{l?.reported ? l.replies_handled : <span className="text-slate-400">—</span>}</td>
+                      <td className="td text-right tabular-nums">{l?.reported ? l.followups_sent : <span className="text-slate-400">—</span>}</td>
+                      <td className="td text-right tabular-nums">{l?.reported ? l.critical_pending : <span className="text-slate-400">—</span>}</td>
+                      <td className="td text-right tabular-nums">{l?.reported ? l.overtime_hours : <span className="text-slate-400">—</span>}</td>
                       <td className="td max-w-[200px] truncate text-xs text-slate-500">{l?.notes ?? ""}</td>
                     </tr>
                   );

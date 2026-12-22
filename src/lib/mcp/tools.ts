@@ -638,11 +638,11 @@ export const TOOLS: Tool[] = [
   {
     name: "registrar_control_diario",
     title: "Registrar control diario",
-    description: "Carga o actualiza el control diario de quien usa el conector (o del responsable indicado): solicitudes nuevas, respuestas atendidas, seguimientos, pendientes críticos, horas extras.",
+    description:
+      "Carga o actualiza el control diario de quien usa el conector (o del responsable indicado): respuestas atendidas, seguimientos, pendientes críticos, horas extras y observaciones. Las solicitudes nuevas NO se cargan: el CRM las cuenta solo (contactos cargados ese día con esa persona como responsable) y se devuelven en la respuesta.",
     schema: z.object({
       fecha: z.string().optional().describe("Default hoy"),
       responsable: z.string().optional(),
-      solicitudes_nuevas: z.number().int().min(0),
       respuestas_atendidas: z.number().int().min(0).optional(),
       seguimientos_enviados: z.number().int().min(0).optional(),
       pendientes_criticos: z.number().int().min(0).optional(),
@@ -650,14 +650,13 @@ export const TOOLS: Tool[] = [
       observaciones: z.string().optional(),
     }),
     run: async (
-      a: { fecha?: string; responsable?: string; solicitudes_nuevas: number; respuestas_atendidas?: number; seguimientos_enviados?: number; pendientes_criticos?: number; horas_extras?: number; observaciones?: string },
+      a: { fecha?: string; responsable?: string; respuestas_atendidas?: number; seguimientos_enviados?: number; pendientes_criticos?: number; horas_extras?: number; observaciones?: string },
       ctx,
     ) => {
       const member = (await resolveOwner(ctx, a.responsable)) ?? actor(ctx).id;
       const row = {
         log_date: date(a.fecha, "fecha") ?? ctx.today,
         member_id: member,
-        new_requests: a.solicitudes_nuevas,
         replies_handled: a.respuestas_atendidas ?? 0,
         followups_sent: a.seguimientos_enviados ?? 0,
         critical_pending: a.pendientes_criticos ?? 0,
@@ -667,7 +666,7 @@ export const TOOLS: Tool[] = [
       unwrap(await ctx.sb.from("daily_logs").upsert(row, { onConflict: "log_date,member_id" }).select("id"));
       const r = unwrap(await ctx.sb.from("v_daily_logs").select("member_name,new_requests,goal_snapshot,goal_pct,goal_met").eq("log_date", row.log_date).eq("member_id", member).single());
       const t = unwrap(await ctx.sb.from("v_daily_team").select("new_requests,team_goal,team_goal_pct").eq("log_date", row.log_date).single());
-      return { registrado: true, individual: r, equipo: t };
+      return { registrado: true, nota: "solicitudes nuevas = contactos cargados ese día (automático)", individual: r, equipo: t };
     },
   },
 ];

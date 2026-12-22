@@ -85,18 +85,6 @@ describe("migraciones SQL + vistas (con el Excel real)", async () => {
     expect(m.last_activity_month).toMatch(/^\d{4}-\d{2}$/);
   });
 
-  it("control diario: meta snapshot y % equipo", async () => {
-    await db.exec(`insert into daily_logs (log_date, member_id, new_requests)
-      select date '2026-12-16', id, case name when 'Florencia' then 50 when 'Matías' then 10 else 15 end from team_members`);
-    const t = (await db.query<Record<string, unknown>>("select * from v_daily_team where log_date = '2026-12-16'")).rows[0];
-    expect(Number(t.new_requests)).toBe(75);
-    expect(Number(t.team_goal_pct)).toBeCloseTo(75 / 80, 3);
-    const m = (await db.query<{ member_name: string; goal_pct: string; goal_met: boolean }>(
-      "select member_name, goal_pct, goal_met from v_daily_logs order by member_name")).rows;
-    expect(m.find((x) => x.member_name === "Matías")).toMatchObject({ goal_met: false });
-    expect(Number(m.find((x) => x.member_name === "Matías")!.goal_pct)).toBeCloseTo(10 / 15, 3);
-  });
-
   it("conector IA: autoría por x-crm-actor solo con service_role", async () => {
     const flor = members.find((m) => m.name === "Florencia")!.id;
     const actorOf = async () =>
@@ -172,5 +160,27 @@ describe("enlaces del conector IA (personal / equipo)", async () => {
     const seller = (await seen("seller@example.com")) as { is_team: boolean; member_id: string | null }[];
     expect(seller.length).toBeGreaterThan(0);
     expect(seller.every((r) => !r.is_team && r.member_id === rocio)).toBe(true);
+  });
+
+  it("control diario: solicitudes nuevas = contactos cargados ese día por responsable", async () => {
+    const mati = await id("Matías");
+    const day = "2030-01-02";
+    const add = (owner: string, n: number, on = day) =>
+      db.query(`insert into contacts (full_name, owner_id, created_on) select 'Prueba ' || g, $1, $2::date from generate_series(1, $3) g`, [owner, on, n]);
+    await add(flor, 50);
+    await add(mati, 12);
+    await add(rocio, 3, "2030-01-03"); // otro día: no cuenta
+    // Matías reporta a mano el resto (y un número viejo de solicitudes que ya no manda)
+    await db.query(`insert into daily_logs (log_date, member_id, new_requests, replies_handled) values ($1, $2, 99, 4)`, [day, mati]);
+    const rows = (await db.query<{ member_name: string; new_requests: number; manual_new_requests: number | null; replies_handled: number; goal_met: boolean; reported: boolean }>(
+      "select member_name, new_requests, manual_new_requests, replies_handled, goal_met, reported from v_daily_logs where log_date = $1 order by member_name", [day])).rows;
+    expect(rows).toEqual([
+      { member_name: "Florencia", new_requests: 50, manual_new_requests: null, replies_handled: 0, goal_met: true, reported: false },
+      { member_name: "Matías", new_requests: 12, manual_new_requests: 99, replies_handled: 4, goal_met: false, reported: true },
+    ]);
+    const t = (await db.query<Record<string, unknown>>("select * from v_daily_team where log_date = $1", [day])).rows[0];
+    expect(Number(t.new_requests)).toBe(62);
+    expect(Number(t.team_goal_pct)).toBeCloseTo(62 / 80, 3);
+    expect(Number(t.members_reported)).toBe(1);
   });
 });
