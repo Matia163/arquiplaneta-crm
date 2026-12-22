@@ -33,7 +33,9 @@ async function main() {
   if (!url || !key) throw new Error("Faltan NEXT_PUBLIC_SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY en .env.local");
   const sb = createClient(url, key, { auth: { persistSession: false } });
   const r = await persistImport(sb, report, { fileName: path.basename(file) });
-  console.log(`\nListo: ${r.inserted} nuevos · ${r.updated} actualizados · ${r.notesAdded} notas · ${r.dailyLogs} registros diarios`);
+  console.log(
+    `\nListo (sin pisar datos): ${r.inserted} nuevos · ${r.updated} completados (${r.fieldsFilled} campos vacíos) · ${r.unchanged} sin cambios · ${r.notesAdded} notas · ${r.dailyLogs} días de control diario (${r.dailyLogsSkipped} ya existían)`,
+  );
   if (r.unknownOwners.length) console.log("Responsables no reconocidos:", r.unknownOwners);
 
   const { data: k } = await sb.from("v_kpis").select("*").single();

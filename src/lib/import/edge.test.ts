@@ -2,7 +2,7 @@
 import * as XLSX from "xlsx";
 import { describe, expect, it } from "vitest";
 import { parseWorkbook } from "./parse";
-import { assignIds } from "./persist";
+import { assignIds, fillBlanks, isEmptyValue, planImport, type DbContact } from "./persist";
 
 function book(sheets: Record<string, unknown[][]>, type: "xlsx" | "csv" = "xlsx"): Uint8Array {
   const wb = XLSX.utils.book_new();
@@ -102,6 +102,76 @@ describe("parseWorkbook · límites", () => {
       ["2026-12-16", "Flor", 3],
       ["2026-12-17", "Matías", 4],
     ]);
+  });
+});
+
+describe("importar sin pisar datos", () => {
+  const db = (over: Partial<DbContact> & { id: number; full_name: string }): DbContact =>
+    ({ stage_key: "contactado", duplicate_of: null, company: null, linkedin_url: null, segment: "Sin dato", country: "Sin dato", followups_done: 0, duplicate_flag: false, ...over }) as DbContact;
+  const file = (id: number, full_name: string, over: Record<string, unknown> = {}) =>
+    ({ id, id_generated: false, full_name, company: null, linkedin_url: null, duplicate_of: null, ...over }) as never;
+
+  it("isEmptyValue: vacío, 'Sin dato', 0 seguimientos y false cuentan como vacíos", () => {
+    expect(isEmptyValue("company", null)).toBe(true);
+    expect(isEmptyValue("company", "")).toBe(true);
+    expect(isEmptyValue("country", "Sin dato")).toBe(true);
+    expect(isEmptyValue("company", "Sin dato")).toBe(false); // solo segmento/país usan "Sin dato"
+    expect(isEmptyValue("followups_done", 0)).toBe(true);
+    expect(isEmptyValue("amount_quoted_usd", 0)).toBe(false); // un monto 0 es un dato
+    expect(isEmptyValue("duplicate_flag", false)).toBe(true);
+    expect(isEmptyValue("next_action", "Llamar")).toBe(false);
+  });
+
+  it("fillBlanks nunca cambia un campo con dato; solo completa vacíos", () => {
+    const existing = { company: "Sur", next_action: "Mi acción", country: "Sin dato", next_action_date: null, followups_done: 2, priority: "A" };
+    const incoming = { company: "OTRA", next_action: "Del Excel", country: "Chile", next_action_date: "2027-01-10", followups_done: 5, priority: null, linkedin_url: "x" };
+    expect(fillBlanks(existing, incoming)).toEqual({ country: "Chile", next_action_date: "2027-01-10", linkedin_url: "x" });
+    expect(fillBlanks(existing, {})).toEqual({});
+  });
+
+  it("planImport: mismo ID y misma persona → completa; nuevo → crea", () => {
+    const p = planImport([file(1, "Ana López"), file(500, "Nuevo Contacto")], [db({ id: 1, full_name: "ana lopez" })]);
+    expect(p.matched.map((m) => m.target.id)).toEqual([1]);
+    expect(p.inserts.map((c) => c.id)).toEqual([500]);
+    expect(p.finalIds).toEqual([1, 500]);
+  });
+
+  it("mismo ID pero OTRA persona → no se mezcla: se crea con un ID libre", () => {
+    const p = planImport([file(7, "Carlos Ruiz")], [db({ id: 7, full_name: "Ana López" }), db({ id: 3252, full_name: "Último" })]);
+    expect(p.matched).toHaveLength(0);
+    expect(p.inserts[0].id).toBe(3253);
+  });
+
+  it("sin ID o con otro ID: se reconoce por perfil de LinkedIn o por nombre+empresa", () => {
+    const existing = [
+      db({ id: 10, full_name: "José Pérez", linkedin_url: "https://www.linkedin.com/in/jperez/" }),
+      db({ id: 11, full_name: "Ana Gómez", company: "Constructora Sur S.A." }),
+    ];
+    const p = planImport(
+      [
+        file(900, "Jose Perez", { id_generated: true, linkedin_url: "linkedin.com/in/JPEREZ?x=1" }),
+        file(901, "ana gomez", { company: "constructora sur" }),
+        file(902, "Ana Gómez"), // sin empresa ni URL: no alcanza para asegurar que es la misma → nuevo
+      ],
+      existing,
+    );
+    expect(p.matched.map((m) => m.target.id)).toEqual([10, 11]);
+    expect(p.inserts.map((c) => c.full_name)).toEqual(["Ana Gómez"]);
+  });
+
+  it("mismo LinkedIn pero el nombre cambió (ej. agregó apellido): sigue siendo la misma persona", () => {
+    const p = planImport([file(10, "José Pérez Gómez", { linkedin_url: "https://linkedin.com/in/jperez" })], [db({ id: 10, full_name: "José Pérez", linkedin_url: "https://www.linkedin.com/in/jperez/" })]);
+    expect(p.matched).toHaveLength(1);
+  });
+
+  it("referencias de duplicado: apuntan al ID final; si apuntan a algo que no existe, se descartan", () => {
+    const p = planImport(
+      [file(1, "Ana"), file(0, "Ana bis", { id_generated: true }), file(600, "Copia", { duplicate_of: 0 }), file(601, "Huérfano", { duplicate_of: 99999 })],
+      [db({ id: 1, full_name: "Ana" }), db({ id: 50, full_name: "Otro" })],
+    );
+    const anaBis = p.inserts.find((c) => c.full_name === "Ana bis")!;
+    expect(p.inserts.find((c) => c.full_name === "Copia")!.duplicate_of).toBe(anaBis.id);
+    expect(p.inserts.find((c) => c.full_name === "Huérfano")!.duplicate_of).toBeNull();
   });
 });
 

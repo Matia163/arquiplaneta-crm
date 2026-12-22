@@ -16,7 +16,7 @@ type Summary = {
   byStage: Record<string, number>;
   byOwner: Record<string, number>;
   stats: { stageReclassified: Record<string, number>; datesFromText: number; monthsNormalized: number; duplicatesFlagged: number; duplicatesDetected: number };
-  result?: { inserted: number; updated: number; notesAdded: number; dailyLogs: number; unknownOwners: string[] };
+  result?: import("@/lib/import/persist").PersistResult;
 };
 
 export default function ImportarPage() {
@@ -78,7 +78,7 @@ export default function ImportarPage() {
     <>
       <PageHeader
         title="Importar Excel / CSV"
-        subtitle="Lee la hoja “Contactos” (y “Control diario” si existe). Actualiza por ID sin duplicar, conserva las notas originales y normaliza etapas, fechas, meses, segmentos y países."
+        subtitle="Lee la hoja “Contactos” (y “Control diario” si existe). Nunca pisa datos: los contactos nuevos se crean y a los que ya existen solo se les completan los campos vacíos. Normaliza etapas, fechas, meses, segmentos y países."
       />
       <div className="card space-y-4 p-5">
         <label className="flex cursor-pointer flex-col items-center justify-center gap-2 rounded-lg border-2 border-dashed border-slate-300 p-8 text-sm text-slate-500 hover:border-navy-700">
@@ -121,8 +121,19 @@ export default function ImportarPage() {
         <div className="mt-6 space-y-4">
           {summary.result && (
             <div className="card border-green-200 bg-green-50 p-4 text-sm text-green-800">
-              Importación completa: {fmtInt(summary.result.inserted)} nuevos, {fmtInt(summary.result.updated)} actualizados,{" "}
-              {fmtInt(summary.result.notesAdded)} notas originales agregadas, {fmtInt(summary.result.dailyLogs)} registros de control diario.
+              <div className="font-semibold">Importación completa. No se pisó ningún dato existente.</div>
+              <ul className="mt-1 list-disc space-y-0.5 pl-5">
+                <li>{fmtInt(summary.result.inserted)} contactos nuevos creados.</li>
+                <li>
+                  {fmtInt(summary.result.updated)} contactos existentes completados ({fmtInt(summary.result.fieldsFilled)} campos que estaban vacíos);{" "}
+                  {fmtInt(summary.result.unchanged)} ya tenían todo y quedaron igual.
+                </li>
+                <li>{fmtInt(summary.result.notesAdded)} notas originales agregadas.</li>
+                <li>
+                  Control diario: {fmtInt(summary.result.dailyLogs)} días agregados
+                  {summary.result.dailyLogsSkipped > 0 && `, ${fmtInt(summary.result.dailyLogsSkipped)} ya estaban cargados y no se tocaron`}.
+                </li>
+              </ul>
               {summary.result.unknownOwners.length > 0 && (
                 <div className="mt-1 text-amber-800">Responsables no reconocidos (quedan sin asignar): {summary.result.unknownOwners.join(", ")}</div>
               )}
