@@ -139,7 +139,10 @@ export type ContactFilters = {
   variant?: string;
   agenda?: string;
   duplicates?: boolean;
-  quality?: "no_stage" | "no_country" | "no_company" | "no_next_date" | "no_segment" | "no_owner";
+  /** Fecha de carga (created_on), AAAA-MM-DD inclusive */
+  loaded_from?: string;
+  loaded_to?: string;
+  quality?:"no_stage" | "no_country" | "no_company" | "no_next_date" | "no_segment" | "no_owner";
 };
 
 const LIST_COLUMNS = "*";
@@ -162,6 +165,8 @@ function applyFilters(q: any, f: ContactFilters) {
   else if (f.variant) q = q.eq("message_variant", f.variant);
   if (f.agenda) q = q.eq("agenda_status", f.agenda);
   if (f.duplicates) q = q.eq("duplicate_flag", true);
+  if (f.loaded_from) q = q.gte("created_on", f.loaded_from);
+  if (f.loaded_to) q = q.lte("created_on", f.loaded_to);
   switch (f.quality) {
     case "no_stage": q = q.eq("stage_key", "sin_etapa"); break;
     case "no_country": q = q.eq("country", "Sin dato"); break;

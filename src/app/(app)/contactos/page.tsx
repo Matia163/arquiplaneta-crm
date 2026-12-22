@@ -23,7 +23,7 @@ import {
 } from "@/lib/data";
 
 const PAGE_SIZE = 50;
-const FILTER_KEYS = ["q", "stage", "owner", "country", "segment", "priority", "variant", "agenda", "duplicates", "quality"] as const;
+const FILTER_KEYS = ["q", "stage", "owner", "country", "segment", "priority", "variant", "agenda", "duplicates", "loaded_from", "loaded_to", "quality"] as const;
 const QUALITY_LABEL: Record<string, string> = {
   no_stage: "Sin etapa",
   no_country: "Sin país",
@@ -121,6 +121,12 @@ function Contactos() {
             <input type="checkbox" checked={params.get("duplicates") === "1"} onChange={(e) => setParam("duplicates", e.target.checked ? "1" : null)} />
             Solo posibles duplicados
           </label>
+          <div className="inline-flex items-center gap-1.5 text-sm text-slate-600">
+            <span>Fecha de carga</span>
+            <input type="date" aria-label="Fecha de carga desde" className="input py-1 text-sm" value={params.get("loaded_from") ?? ""} max={params.get("loaded_to") ?? undefined} onChange={(e) => setParam("loaded_from", e.target.value || null)} />
+            <span>a</span>
+            <input type="date" aria-label="Fecha de carga hasta" className="input py-1 text-sm" value={params.get("loaded_to") ?? ""} min={params.get("loaded_from") ?? undefined} onChange={(e) => setParam("loaded_to", e.target.value || null)} />
+          </div>
           {params.get("quality") && (
             <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2 py-1 text-xs text-amber-800">
               Calidad: {QUALITY_LABEL[params.get("quality")!]}
@@ -155,17 +161,18 @@ function Contactos() {
                 {th("country", "País")}
                 {th("segment", "Segmento")}
                 <th className="th">Próxima acción</th>
-                {th("next_action_date", "Fecha")}
+                {th("next_action_date", "Prox. vto.")}
+                {th("created_on", "Fecha")}
                 {th("last_activity_month", "Últ. act.")}
               </tr>
             </thead>
             <tbody className={`divide-y divide-slate-100 ${isFetching ? "opacity-60" : ""}`}>
               {isLoading && (
-                <tr><td colSpan={10} className="p-8 text-center text-sm text-slate-400">Cargando…</td></tr>
+                <tr><td colSpan={11} className="p-8 text-center text-sm text-slate-400">Cargando…</td></tr>
               )}
               {data?.rows.map((c) => <Row key={c.id} c={c} />)}
               {data && !data.rows.length && (
-                <tr><td colSpan={10} className="p-8 text-center text-sm text-slate-500">Sin resultados.</td></tr>
+                <tr><td colSpan={11} className="p-8 text-center text-sm text-slate-500">Sin resultados.</td></tr>
               )}
             </tbody>
           </table>
@@ -242,6 +249,7 @@ function Row({ c }: { c: Contact }) {
         />
         <div className="mt-0.5"><AgendaBadge status={c.agenda_status} days={c.days_overdue} /></div>
       </td>
+      <td className="td whitespace-nowrap text-xs text-slate-500" title="Fecha de carga del contacto">{fmtDate(c.created_on)}</td>
       <td className="td whitespace-nowrap text-xs text-slate-500">{c.last_activity_month ?? fmtDate(null)}</td>
     </tr>
   );
@@ -287,7 +295,7 @@ function NewContact({ onClose }: { onClose: () => void }) {
           <select className="select mt-1 w-full" onChange={(e) => set("message_variant", e.target.value)} defaultValue=""><option value="">—</option>{VARIANTS.map((p) => <option key={p.key} value={p.key}>{p.label}</option>)}</select>
         </label>
         <label className="text-xs font-medium text-slate-500">Próxima acción<input className="input mt-1 w-full" placeholder="Revisar aceptación; al aceptar, APL CONNECT" onChange={(e) => set("next_action", e.target.value)} /></label>
-        <label className="text-xs font-medium text-slate-500">Fecha<input type="date" className="input mt-1 w-full" onChange={(e) => set("next_action_date", e.target.value)} /></label>
+        <label className="text-xs font-medium text-slate-500">Prox. vto.<input type="date" className="input mt-1 w-full" onChange={(e) => set("next_action_date", e.target.value)} /></label>
         {create.error && <p className="col-span-2 text-sm text-red-600">{create.error.message}</p>}
         <div className="col-span-2 flex justify-end gap-2">
           <button type="button" className="btn" onClick={onClose}>Cancelar</button>
