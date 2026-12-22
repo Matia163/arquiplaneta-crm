@@ -169,9 +169,21 @@ function findSheet(wb: XLSX.WorkBook, names: string[]): XLSX.WorkSheet | null {
   return n ? wb.Sheets[n] : null;
 }
 
+/** CSV → texto: UTF-8 (con o sin BOM, como los de Google Sheets); si no es UTF-8 válido, Windows-1252 (Excel en español). */
+function csvText(data: ArrayBuffer | Uint8Array): string {
+  const bytes = data instanceof Uint8Array ? data : new Uint8Array(data);
+  try {
+    return new TextDecoder("utf-8", { fatal: true }).decode(bytes).replace(/^\uFEFF/, "");
+  } catch {
+    return new TextDecoder("windows-1252").decode(bytes);
+  }
+}
+
 export function parseWorkbook(data: ArrayBuffer | Uint8Array, opts: { fileName?: string } = {}): ImportReport {
   const isCsv = opts.fileName?.toLowerCase().endsWith(".csv");
-  const wb = XLSX.read(data, { type: "array", cellDates: false, raw: isCsv ? false : undefined });
+  const wb = isCsv
+    ? XLSX.read(csvText(data), { type: "string", cellDates: false, raw: false })
+    : XLSX.read(data, { type: "array", cellDates: false });
   const warnings: ImportWarning[] = [];
   const stats: ImportReport["stats"] = {
     rows: 0,

@@ -193,6 +193,53 @@ export function useContactsPage(filters: ContactFilters, page: number, pageSize:
   });
 }
 
+/** Todos los contactos que cumplen los filtros (para exportar), con sus notas. */
+export async function fetchContactsForExport(filters: ContactFilters, sort: { col: string; asc: boolean }) {
+  const PAGE = 1000;
+  const page = (from: number) =>
+    applyFilters(sb().from("v_contacts").select(LIST_COLUMNS, from === 0 ? { count: "exact" } : undefined), filters)
+      .order(sort.col, { ascending: sort.asc, nullsFirst: false })
+      .order("id")
+      .range(from, from + PAGE - 1);
+  // Primera página con el total; el resto en paralelo.
+  const first = await page(0);
+  if (first.error) throw new Error(first.error.message);
+  const total: number = first.count ?? first.data.length;
+  const rest = await Promise.all(
+    Array.from({ length: Math.ceil(total / PAGE) - 1 }, (_, i) => page((i + 1) * PAGE)),
+  );
+  const contacts: Contact[] = [...first.data];
+  for (const r of rest) {
+    if (r.error) throw new Error(r.error.message);
+    contacts.push(...r.data);
+  }
+
+  // Notas: ids en tandas de 200, de a 4 tandas en paralelo.
+  const ids = contacts.map((c) => c.id);
+  const chunks = Array.from({ length: Math.ceil(ids.length / 200) }, (_, i) => ids.slice(i * 200, i * 200 + 200));
+  const notesOf = async (chunk: number[]) => {
+    const out: ExportNote[] = [];
+    for (let from = 0; ; from += PAGE) {
+      const r = await sb()
+        .from("contact_notes")
+        .select("contact_id,body,kind,created_at,author_id")
+        .in("contact_id", chunk)
+        .order("created_at")
+        .order("id")
+        .range(from, from + PAGE - 1);
+      if (r.error) throw new Error(r.error.message);
+      out.push(...(r.data as ExportNote[]));
+      if (r.data.length < PAGE) return out;
+    }
+  };
+  const notes: ExportNote[] = [];
+  for (let i = 0; i < chunks.length; i += 4) {
+    (await Promise.all(chunks.slice(i, i + 4).map(notesOf))).forEach((n) => notes.push(...n));
+  }
+  return { contacts, notes };
+}
+export type ExportNote = { contact_id: number; body: string; kind: string; created_at: string; author_id: string | null };
+
 /** Lista para vistas operativas (Agenda, Seguimientos, Prioridades, Invitaciones). Trae todo, paginando de a 1000. */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Q = any;

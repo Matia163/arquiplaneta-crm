@@ -1,9 +1,10 @@
 "use client";
-import { AlertTriangle, ChevronLeft, ChevronRight, Plus, X } from "lucide-react";
+import { AlertTriangle, ChevronLeft, ChevronRight, Download, Plus, X } from "lucide-react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useMemo, useState } from "react";
 import { useScope } from "@/components/providers";
-import { AgendaBadge, ErrorBox, fmtDate, fmtInt, PageHeader } from "@/components/ui";
+import { AgendaBadge, ErrorBox, fmtDate, fmtInt, PageHeader, todayISO } from "@/components/ui";
+import { buildContactsCsv, buildContactsWorkbook } from "@/lib/export";
 import {
   AGENDA_STATUSES,
   COUNTRIES,
@@ -13,6 +14,7 @@ import {
   VARIANTS,
 } from "@/lib/domain/catalog";
 import {
+  fetchContactsForExport,
   useContactsPage,
   useCreateContact,
   useTeam,
@@ -102,6 +104,7 @@ function Contactos() {
   return (
     <>
       <PageHeader title="Contactos" subtitle={`${fmtInt(total)} contactos${activeFilters.length || filters.q ? " con los filtros aplicados" : ""}`}>
+        <ExportMenu filters={filters} sort={sort} total={total} filtered={activeFilters.length > 0 || !!filters.q || !!filters.owner} />
         <button className="btn-primary" onClick={() => setCreating(true)}>
           <Plus size={15} /> Nuevo contacto
         </button>
@@ -252,6 +255,69 @@ function Row({ c }: { c: Contact }) {
       <td className="td whitespace-nowrap text-xs text-slate-500" title="Fecha de carga del contacto">{fmtDate(c.created_on)}</td>
       <td className="td whitespace-nowrap text-xs text-slate-500">{c.last_activity_month ?? fmtDate(null)}</td>
     </tr>
+  );
+}
+
+/** Exporta TODOS los contactos que cumplen los filtros (no solo la página visible). */
+function ExportMenu({ filters, sort, total, filtered }: { filters: ContactFilters; sort: { col: string; asc: boolean }; total: number; filtered: boolean }) {
+  const { data: team } = useTeam();
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+
+  const run = async (format: "xlsx" | "csv") => {
+    setOpen(false);
+    setErr(null);
+    setBusy("Preparando…");
+    try {
+      const [X, { contacts, notes }] = await Promise.all([import("xlsx"), fetchContactsForExport(filters, sort)]);
+      const names = new Map((team ?? []).map((t) => [t.id, t.name]));
+      const name = `contactos-arquiplaneta-${todayISO()}${filtered ? "-filtrado" : ""}`;
+      if (format === "xlsx") {
+        X.writeFile(buildContactsWorkbook(X, contacts, notes, (id) => (id ? names.get(id) ?? null : null)), `${name}.xlsx`, { compression: true });
+      } else {
+        const blob = new Blob([buildContactsCsv(X, contacts)], { type: "text/csv;charset=utf-8" });
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(blob);
+        a.download = `${name}.csv`;
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+      }
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  return (
+    <div className="relative">
+      <button className="btn" disabled={!!busy || !total} onClick={() => setOpen((o) => !o)} title={err ?? undefined}>
+        <Download size={15} /> {busy ?? "Exportar"}
+      </button>
+      {err && <p className="absolute right-0 top-full mt-1 w-64 text-xs text-red-600">No se pudo exportar: {err}</p>}
+      {open && (
+        <>
+          <div className="fixed inset-0 z-40" onClick={() => setOpen(false)} />
+          <div className="absolute right-0 z-50 mt-1 w-72 rounded-lg border border-slate-200 bg-white p-1 text-sm shadow-lg">
+            <p className="px-3 py-2 text-xs text-slate-500">
+              {fmtInt(total)} contactos{filtered ? " (con los filtros aplicados)" : ""}
+            </p>
+            <button className="flex w-full flex-col items-start rounded px-3 py-2 text-left hover:bg-slate-50" onClick={() => run("xlsx")}>
+              <span className="font-medium text-navy-900">Excel (.xlsx)</span>
+              <span className="text-xs text-slate-500">Hoja Contactos + hoja Notas. También se abre en Google Sheets.</span>
+            </button>
+            <button className="flex w-full flex-col items-start rounded px-3 py-2 text-left hover:bg-slate-50" onClick={() => run("csv")}>
+              <span className="font-medium text-navy-900">CSV</span>
+              <span className="text-xs text-slate-500">Una sola hoja, sin notas.</span>
+            </button>
+            <p className="border-t border-slate-100 px-3 py-2 text-xs text-slate-500">
+              Google Sheets: en Drive, Nuevo → Subir archivo, y abrilo con Hojas de cálculo de Google.
+            </p>
+          </div>
+        </>
+      )}
+    </div>
   );
 }
 

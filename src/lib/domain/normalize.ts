@@ -23,6 +23,8 @@ export function normalizeStage(raw: unknown): StageKey {
   if (h.startsWith("1 · Prospecto")) return "sin_etapa";
   if (h[0] === "1") return "contactado";
   if (l === "solicitud enviada") return "solicitud_enviada";
+  // Etiquetas del propio CRM (p. ej. un Excel exportado): "0 · Solicitud enviada", "0 · Sin etapa / Por contactar"
+  if (h[0] === "0") return l.includes("solicitud") ? "solicitud_enviada" : "sin_etapa";
   return "contactado";
 }
 
@@ -59,7 +61,8 @@ const COUNTRY_ALIASES: Record<string, Country> = {
 export function normalizeCountry(raw: unknown): Country {
   const e = str(raw);
   const l = lower(e);
-  if (e === "" || l === "por confirmar") return "Sin dato";
+  if (e === "" || l === "por confirmar" || l === "sin dato") return "Sin dato";
+  if (l === "otros países" || l === "otros paises") return "Otros países";
   const alias = COUNTRY_ALIASES[l.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/\./g, "").trim()];
   if (alias) return alias;
   if (e === "AR" || l.includes("argentina")) return "Argentina";
