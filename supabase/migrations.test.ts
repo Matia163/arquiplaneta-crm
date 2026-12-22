@@ -266,4 +266,19 @@ describe("enlaces del conector IA (personal / equipo)", async () => {
     const seen = (await as("seller@example.com", async () => (await db.query<{ token_hash: string }>("select token_hash from calendar_feeds")).rows)) as { token_hash: string }[];
     expect(seen.map((r) => r.token_hash)).toEqual(["cal2"]);
   });
+
+  it("búsqueda: search_text sin tildes, en cualquier orden, también mail y LinkedIn", async () => {
+    const c = (await db.query<{ id: number }>(
+      "insert into contacts (full_name, company, contact_info, linkedin_url, owner_id) values ('José Luis Benítez', 'COPESA Ingeniería', 'jl@copesa.com.uy', 'https://www.linkedin.com/in/jlbenitez', $1) returning id",
+      [flor])).rows[0].id;
+    const find = async (words: string[]) =>
+      (await db.query<{ id: number }>(
+        `select id from v_contacts v where ${words.map((_, i) => `search_text(v) ilike $${i + 1}`).join(" and ")}`,
+        words.map((w) => `%${w}%`))).rows.map((r) => r.id);
+    for (const w of [["jose", "luis", "benitez"], ["benitez", "jose"], ["jose", "copesa"], ["ingenieria"], ["jl@copesa"], ["jlbenitez"], ["florencia"]]) {
+      expect(await find(w)).toContain(c);
+    }
+    expect(await find(["benitez", "rocio"])).not.toContain(c);
+    expect((await db.query<{ f: string }>("select crm_fold('ÁÉÍÓÚ Ñandú Ç') f")).rows[0].f).toBe("aeiou nandu c");
+  });
 });

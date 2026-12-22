@@ -1,6 +1,7 @@
 "use client";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { AgendaStatus, LinkedinStatus, Priority, StageKey, Variant } from "./domain/catalog";
+import { applySearch } from "./domain/search";
 import { supabaseBrowser } from "./supabase/client";
 
 export type Contact = {
@@ -152,11 +153,7 @@ const LIST_COLUMNS = "*";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 function applyFilters(q: any, f: ContactFilters) {
-  if (f.q?.trim()) {
-    const term = f.q.trim().replace(/[%,()]/g, " ");
-    if (/^\d+$/.test(term)) q = q.or(`id.eq.${term},full_name.ilike.%${term}%`);
-    else q = q.or(`full_name.ilike.%${term}%,company.ilike.%${term}%,next_action.ilike.%${term}%`);
-  }
+  q = applySearch(q, f.q);
   if (f.stage) q = q.eq("stage_key", f.stage);
   if (f.owner === "none") q = q.is("owner_id", null);
   else if (f.owner) q = q.eq("owner_id", f.owner);

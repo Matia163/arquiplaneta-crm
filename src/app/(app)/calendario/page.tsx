@@ -11,6 +11,7 @@ import {
   shift, startOfWeek, visibleDays, type CalEvent, type View,
 } from "@/lib/calendar-view";
 import { STAGE_BY_KEY, STAGES } from "@/lib/domain/catalog";
+import { applySearch } from "@/lib/domain/search";
 import { useGoogleEvents, useMe, useMeetings, useSetGoogleCalendar, useTeam, useUpdateContact, type Meeting } from "@/lib/data";
 import { supabaseBrowser } from "@/lib/supabase/client";
 
@@ -568,11 +569,9 @@ function NewMeeting({ date, time: initialTime, onClose }: { date: string; time: 
 
   const search = async (term: string) => {
     setQ(term);
-    const t = term.trim().replace(/[%,()]/g, " ");
     const n = ++seq.current;
-    if (t.length < 2) return setResults([]);
-    const or = /^\d+$/.test(t) ? `id.eq.${t},full_name.ilike.%${t}%` : `full_name.ilike.%${t}%,company.ilike.%${t}%`;
-    const r = await supabaseBrowser().from("v_contacts").select("id,full_name,company,stage_key,stage_code,meeting_date").or(or).order("full_name").limit(8);
+    if (term.trim().length < 2) return setResults([]);
+    const r = await applySearch(supabaseBrowser().from("v_contacts").select("id,full_name,company,stage_key,stage_code,meeting_date"), term).order("full_name").limit(8);
     if (n === seq.current) setResults((r.data as Found[]) ?? []);
   };
   // Solo avanza etapas previas a Reunión (no toca presupuesto, ganado, perdido ni "no es prospecto").

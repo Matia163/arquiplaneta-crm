@@ -2,6 +2,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod";
 import { INVITE_ACTION_RE } from "../domain/agenda";
+import { applySearch } from "../domain/search";
 import { LINKEDIN_LABEL, PRIORITY_LABEL, STAGE_BY_KEY, VARIANT_LABEL, type StageKey } from "../domain/catalog";
 import { addDaysISO as addDays, addWorkdaysISO as addWorkdays } from "../domain/dates";
 import {
@@ -273,10 +274,9 @@ export const TOOLS: Tool[] = [
     }),
     run: async (a: { texto?: string; etapa?: string; responsable?: string; pais?: string; prioridad?: string; estado_agenda?: string; limite?: number }, ctx) => {
       let q = ctx.sb.from("v_contacts").select(SUMMARY_COLS, { count: "exact" });
-      if (a.texto?.trim()) {
-        const t = a.texto.trim().replace(/[%,()]/g, " ");
-        q = /^\d+$/.test(t) ? q.eq("id", Number(t)) : q.or(`full_name.ilike.%${t}%,company.ilike.%${t}%,next_action.ilike.%${t}%`);
-      }
+      const t = a.texto?.trim() ?? "";
+      // Un ID exacto va directo; si no, búsqueda por palabras sin tildes ni orden (como en la app).
+      q = /^\d+$/.test(t) ? q.eq("id", Number(t)) : applySearch(q, t);
       if (a.etapa) q = q.eq("stage_key", stageFromText(a.etapa));
       if (a.responsable) q = q.eq("owner_id", (await resolveOwner(ctx, a.responsable))!);
       if (a.pais) q = q.eq("country", normalizeCountry(a.pais));
