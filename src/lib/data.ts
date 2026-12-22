@@ -113,6 +113,7 @@ export function useMe() {
         memberId: unwrap(id) as string | null,
         role: unwrap(role) as "admin" | "ceo" | "seller" | null,
         mustChangePassword: data.user?.user_metadata?.must_change_password === true,
+        googleCalendar: !!data.user?.user_metadata?.google_ical_url,
       };
     },
     staleTime: 5 * 60_000,
@@ -289,6 +290,40 @@ export type Meeting = {
   linkedin_url: string | null;
   contact_info: string | null;
 };
+
+export type GoogleEventDTO = {
+  id: string; title: string; date: string; endDate: string; allDay: boolean;
+  start?: number; end?: number; location?: string; description?: string;
+};
+
+/** Eventos del Google Calendar propio (si conectó su dirección secreta). */
+export function useGoogleEvents(from: string, to: string, enabled: boolean) {
+  return useQuery({
+    queryKey: ["google-events", from, to],
+    enabled,
+    staleTime: 60_000,
+    refetchInterval: 5 * 60_000,
+    placeholderData: keepPreviousData,
+    queryFn: async () => {
+      const r = await fetch(`/api/google-events?from=${from}&to=${to}`, { cache: "no-store" });
+      const body = (await r.json().catch(() => ({}))) as { events?: GoogleEventDTO[]; error?: string; connected?: boolean };
+      if (!r.ok) throw new Error(body.error ?? `Error ${r.status}`);
+      return { events: body.events ?? [], error: body.error ?? null, connected: !!body.connected };
+    },
+  });
+}
+
+/** Guarda (o borra con null) la dirección secreta iCal de Google en los metadatos del usuario. */
+export function useSetGoogleCalendar() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (url: string | null) => {
+      const r = await sb().auth.updateUser({ data: { google_ical_url: url } });
+      if (r.error) throw new Error(r.error.message);
+    },
+    onSuccess: () => Promise.all([qc.invalidateQueries({ queryKey: ["me"] }), qc.invalidateQueries({ queryKey: ["google-events"] })]),
+  });
+}
 
 /** Reuniones entre dos fechas (inclusive), opcionalmente de un responsable. */
 export function useMeetings(from: string, to: string, owner?: string) {
