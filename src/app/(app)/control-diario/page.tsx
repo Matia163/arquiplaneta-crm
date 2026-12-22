@@ -12,7 +12,7 @@ type Log = {
 };
 type TeamDay = { log_date: string; new_requests: number; team_goal: number; team_goal_pct: number; members_reported: number; replies_handled: number; followups_sent: number };
 
-// "Solicitudes nuevas" no se carga: se cuenta sola (contactos cargados ese día por responsable).
+// "Solicitudes nuevas" no se carga: se cuenta sola (contactos que cada persona cargó ese día).
 const FIELDS = [
   ["replies_handled", "Respuestas atendidas"],
   ["followups_sent", "Seguimientos enviados"],
@@ -80,7 +80,7 @@ export default function ControlDiarioPage() {
     <>
       <PageHeader
         title="Control diario"
-        subtitle="Las solicitudes nuevas se cuentan solas: contactos cargados ese día con esa persona como responsable. El resto se carga a mano."
+        subtitle="Las solicitudes nuevas se cuentan solas: contactos que esa persona cargó ese día (en la app o con la IA). El resto se carga a mano."
       />
       <div className="grid gap-6 xl:grid-cols-[420px_1fr]">
         <form
@@ -105,7 +105,7 @@ export default function ControlDiarioPage() {
             <div className="col-span-2 flex items-center justify-between rounded-md border border-slate-200 bg-slate-50 px-3 py-2">
               <div>
                 <div className="text-xs font-medium text-slate-500">Solicitudes nuevas</div>
-                <div className="text-[11px] text-slate-400">Automático · contactos cargados ese día</div>
+                <div className="text-[11px] text-slate-400">Automático · contactos que cargó ese día</div>
               </div>
               <span className="text-2xl font-semibold tabular-nums text-navy-900">{member ? autoRequests : "—"}</span>
             </div>

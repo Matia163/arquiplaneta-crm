@@ -136,7 +136,7 @@ describe("enlaces del conector IA (personal / equipo)", async () => {
     try {
       return await fn();
     } finally {
-      await db.exec("reset role");
+      await db.exec("reset role; set test.email = ''");
     }
   };
 
@@ -182,5 +182,29 @@ describe("enlaces del conector IA (personal / equipo)", async () => {
     expect(Number(t.new_requests)).toBe(62);
     expect(Number(t.team_goal_pct)).toBeCloseTo(62 / 80, 3);
     expect(Number(t.members_reported)).toBe(1);
+  });
+
+  it("control diario cuenta por quien carga (app / IA), no por el responsable; importación usa el responsable", async () => {
+    const mati = await id("Matías");
+    const day = "2030-02-03";
+    const ins = (owner: string, batch: string | null = null) =>
+      db.query("insert into contacts (full_name, owner_id, created_on, import_batch_id) values ('Carga', $1, $2, $3)", [owner, day, batch]);
+    // Florencia con sesión en la app carga un contacto de Chile (responsable Rocío)
+    await db.exec("grant select, insert on public.contacts to authenticated; grant usage on sequence public.contacts_id_seq to authenticated;");
+    await as("admin@example.com", () => ins(rocio));
+    // La IA con hecho_por = Matías (service_role + x-crm-actor) carga uno de Florencia
+    await db.exec(`set request.jwt.claims = '{"role":"service_role"}'; set request.headers = '{"x-crm-actor":"${mati}"}'`);
+    await ins(flor);
+    await db.exec("reset request.jwt.claims; reset request.headers");
+    // Importación de Excel ejecutada por Florencia: cuenta para el responsable (Rocío), no para quien importa
+    const batch = (await db.query<{ id: string }>("insert into import_batches (file_name) values ('x.xlsx') returning id")).rows[0].id;
+    await as("admin@example.com", () => ins(rocio, batch));
+    const rows = (await db.query<{ member_name: string; new_requests: number }>(
+      "select member_name, new_requests from v_daily_logs where log_date = $1 order by member_name", [day])).rows;
+    expect(rows).toEqual([
+      { member_name: "Florencia", new_requests: 1 },
+      { member_name: "Matías", new_requests: 1 },
+      { member_name: "Rocío", new_requests: 1 },
+    ]);
   });
 });

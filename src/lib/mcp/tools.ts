@@ -639,7 +639,7 @@ export const TOOLS: Tool[] = [
     name: "registrar_control_diario",
     title: "Registrar control diario",
     description:
-      "Carga o actualiza el control diario de quien usa el conector (o del responsable indicado): respuestas atendidas, seguimientos, pendientes críticos, horas extras y observaciones. Las solicitudes nuevas NO se cargan: el CRM las cuenta solo (contactos cargados ese día con esa persona como responsable) y se devuelven en la respuesta.",
+      "Carga o actualiza el control diario de quien usa el conector (o del responsable indicado): respuestas atendidas, seguimientos, pendientes críticos, horas extras y observaciones. Las solicitudes nuevas NO se cargan: el CRM las cuenta solo (contactos que esa persona cargó ese día, en la app o con la IA vía hecho_por) y se devuelven en la respuesta.",
     schema: z.object({
       fecha: z.string().optional().describe("Default hoy"),
       responsable: z.string().optional(),
@@ -666,7 +666,7 @@ export const TOOLS: Tool[] = [
       unwrap(await ctx.sb.from("daily_logs").upsert(row, { onConflict: "log_date,member_id" }).select("id"));
       const r = unwrap(await ctx.sb.from("v_daily_logs").select("member_name,new_requests,goal_snapshot,goal_pct,goal_met").eq("log_date", row.log_date).eq("member_id", member).single());
       const t = unwrap(await ctx.sb.from("v_daily_team").select("new_requests,team_goal,team_goal_pct").eq("log_date", row.log_date).single());
-      return { registrado: true, nota: "solicitudes nuevas = contactos cargados ese día (automático)", individual: r, equipo: t };
+      return { registrado: true, nota: "solicitudes nuevas = contactos que la persona cargó ese día (automático)", individual: r, equipo: t };
     },
   },
 ];
