@@ -339,6 +339,23 @@ export function useAddNote() {
   });
 }
 
+/** Une dos contactos en una sola transacción (función SQL merge_contacts). */
+export function useMergeContacts() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (v: { keep: number; drop: number; patch: Record<string, unknown>; note: string | null }) => {
+      const r = await sb().rpc("merge_contacts", { p_keep: v.keep, p_drop: v.drop, p_patch: v.patch, p_note: v.note });
+      if (r.error) {
+        if (/merge_contacts/.test(r.error.message) && /find|schema cache|not exist/i.test(r.error.message))
+          throw new Error("Falta correr el SQL de la migración 20261222000010_merge_contacts.sql en Supabase.");
+        throw new Error(r.error.message);
+      }
+      return r.data as { keep: number; dropped: number; notes_moved: number; events_moved: number; refs_updated: number };
+    },
+    onSuccess: () => invalidateContacts(qc),
+  });
+}
+
 export function useCreateContact() {
   const qc = useQueryClient();
   return useMutation({

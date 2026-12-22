@@ -1,5 +1,5 @@
 "use client";
-import { AlertTriangle, ExternalLink, X } from "lucide-react";
+import { AlertTriangle, ExternalLink, Merge, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import {
   COUNTRIES,
@@ -11,6 +11,7 @@ import {
   VARIANTS,
 } from "@/lib/domain/catalog";
 import { useAddNote, useContact, useNotes, usePossibleDuplicates, useTeam, useUpdateContact, type Contact, type ContactPatch } from "@/lib/data";
+import { MergeDialog } from "./merge-dialog";
 import { useScope } from "./providers";
 import { AgendaBadge, ErrorBox, fmtDate, Loading, PriorityBadge, StageBadge } from "./ui";
 
@@ -57,6 +58,8 @@ function DrawerBody({ c, onClose }: { c: Contact; onClose: () => void }) {
   const set = <K extends keyof ContactPatch>(k: K, val: ContactPatch[K]) => setForm((f) => ({ ...f, [k]: val }));
   const dirty = Object.keys(form).length > 0;
   const dups = usePossibleDuplicates(c);
+  const [mergeWith, setMergeWith] = useState<number | null>(null);
+  const [mergeById, setMergeById] = useState("");
 
   const txt = (k: keyof ContactPatch, label: string, type = "text") => (
     <label className="block text-xs font-medium text-slate-500">
@@ -119,9 +122,15 @@ function DrawerBody({ c, onClose }: { c: Contact; onClose: () => void }) {
             {dups.data && dups.data.length > 0 && (
               <ul className="mt-2 space-y-1">
                 {dups.data.map((d) => (
-                  <li key={d.id}>
+                  <li key={d.id} className="flex items-start justify-between gap-2">
                     <button className="text-left text-amber-900 hover:underline" onClick={() => openContact(d.id)}>
                       ID {d.id} · {d.full_name} — {d.company ?? "sin empresa"} · {d.stage_label} · {d.owner_name ?? "sin responsable"}
+                    </button>
+                    <button
+                      className="inline-flex shrink-0 items-center gap-1 rounded border border-amber-300 bg-white px-2 py-0.5 text-xs font-medium text-amber-900 hover:bg-amber-100"
+                      onClick={() => setMergeWith(d.id)}
+                    >
+                      <Merge size={12} /> Unir
                     </button>
                   </li>
                 ))}
@@ -174,6 +183,19 @@ function DrawerBody({ c, onClose }: { c: Contact; onClose: () => void }) {
             <dt>Fecha (carga)</dt><dd className="text-slate-700">{fmtDate(c.created_on)}</dd>
             <dt>Tipo de seguimiento</dt><dd className="text-slate-700">{c.followup_type ?? "—"}</dd>
           </dl>
+          <form
+            className="mt-4 flex items-center gap-2 border-t border-slate-100 pt-3 text-xs text-slate-500"
+            onSubmit={(e) => {
+              e.preventDefault();
+              const id = Number(mergeById);
+              if (Number.isInteger(id) && id > 0 && id !== c.id) setMergeWith(id);
+            }}
+          >
+            <Merge size={13} />
+            <span>¿Es la misma persona que otro contacto? Unir con el ID</span>
+            <input className="input w-24 py-1 text-xs" inputMode="numeric" value={mergeById} onChange={(e) => setMergeById(e.target.value.replace(/\D/g, ""))} />
+            <button className="btn btn-sm" disabled={!mergeById || Number(mergeById) === c.id}>Comparar</button>
+          </form>
         </details>
 
         {(c.last_linkedin_message || c.suggested_message) && (
@@ -195,6 +217,7 @@ function DrawerBody({ c, onClose }: { c: Contact; onClose: () => void }) {
 
         <NotesTimeline contactId={c.id} />
       </div>
+      {mergeWith != null && <MergeDialog aId={c.id} bId={mergeWith} onClose={() => setMergeWith(null)} />}
 
       <footer className="flex items-center justify-between gap-3 border-t border-slate-200 bg-slate-50 px-6 py-3">
         <div className="text-xs text-red-600">{update.error?.message}</div>

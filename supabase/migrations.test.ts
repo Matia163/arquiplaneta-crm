@@ -12,7 +12,7 @@ const MIG_DIR = path.resolve(__dirname, "migrations");
 
 // Lo mínimo de Supabase que usan las migraciones.
 const SUPABASE_STUBS = `
-create role authenticated; create role anon;
+create role authenticated; create role anon; create role service_role;
 create schema auth;
 create table auth.users (id uuid primary key, email text);
 create function auth.uid() returns uuid language sql stable as $$ select nullif(current_setting('test.uid', true), '')::uuid $$;
@@ -206,5 +206,44 @@ describe("enlaces del conector IA (personal / equipo)", async () => {
       { member_name: "Matías", new_requests: 1 },
       { member_name: "Rocío", new_requests: 1 },
     ]);
+  });
+
+  it("unir contactos: aplica valores, mueve notas e historial, redirige referencias y borra el duplicado", async () => {
+    await db.exec("grant execute on function public.merge_contacts(bigint, bigint, jsonb, text) to authenticated;");
+    const ins = async (name: string, owner: string | null, extra = "") =>
+      (await db.query<{ id: number }>(`insert into contacts (full_name, owner_id, company${extra ? ", next_action" : ""}) values ($1, $2, 'Sur'${extra ? ", $3" : ""}) returning id`,
+        extra ? [name, owner, extra] : [name, owner])).rows[0].id;
+    const keep = await ins("Ana Unir", rocio);
+    const drop = await ins("Ana Unir bis", rocio, "Enviar portfolio");
+    const other = await ins("Otro", null);
+    await db.query("update contacts set duplicate_of = $1, duplicate_flag = true where id = $2", [drop, other]);
+    await db.query("insert into contact_notes (contact_id, kind, body) values ($1, 'import', 'original keep'), ($2, 'import', 'original drop'), ($2, 'manual', 'charla')", [keep, drop]);
+    await db.query("update contacts set priority = 'A' where id = $1", [drop]); // genera historial
+
+    // Vendedora: no puede unir contactos de otra persona; admin sí
+    await db.query("update contacts set owner_id = $1 where id = $2", [flor, drop]);
+    await expect(as("seller@example.com", () => db.query("select merge_contacts($1, $2)", [keep, drop]))).rejects.toThrow(/Solo admin/);
+    // Sin sesión: no autorizado
+    await expect(db.query("select merge_contacts($1, $2)", [keep, drop])).rejects.toThrow(/No autorizado/);
+    await expect(as("admin@example.com", () => db.query("select merge_contacts($1, $1)", [keep]))).rejects.toThrow(/distintos/);
+
+    const res = (await as("admin@example.com", () =>
+      db.query<{ r: Record<string, number> }>("select merge_contacts($1, $2, $3, $4) r", [
+        keep, drop, JSON.stringify({ next_action: "Enviar portfolio", priority: "A", id: 999, search: "x", duplicate_of: drop }), "Valores que no quedaron: …",
+      ]))) as { rows: { r: Record<string, number> }[] };
+    expect(res.rows[0].r).toMatchObject({ keep, dropped: drop, notes_moved: 2, refs_updated: 1 });
+    expect(res.rows[0].r.events_moved).toBeGreaterThan(0);
+
+    const k = (await db.query<Record<string, unknown>>("select id, next_action, priority, duplicate_of from contacts where id = $1", [keep])).rows[0];
+    expect(k).toMatchObject({ id: keep, next_action: "Enviar portfolio", priority: "A", duplicate_of: null });
+    expect((await db.query("select 1 from contacts where id = $1", [drop])).rows).toHaveLength(0);
+    expect((await db.query<{ duplicate_of: number }>("select duplicate_of from contacts where id = $1", [other])).rows[0].duplicate_of).toBe(keep);
+    const notes = (await db.query<{ kind: string; body: string }>("select kind, body from contact_notes where contact_id = $1 order by id", [keep])).rows;
+    expect(notes.filter((n) => n.kind === "import")).toEqual([{ kind: "import", body: "original keep" }]);
+    expect(notes.some((n) => n.kind === "manual" && n.body.startsWith(`Nota original (Excel) del ID ${drop}`))).toBe(true);
+    expect(notes.some((n) => n.body === "charla")).toBe(true);
+    expect(notes.find((n) => n.kind === "sistema")!.body).toMatch(new RegExp(`^Unido con ID ${drop} · Ana Unir bis \\(Sur\\)\\. Se movieron 2 notas\\.\\nValores que no quedaron`));
+    // Unir de nuevo el mismo: error claro
+    await expect(as("admin@example.com", () => db.query("select merge_contacts($1, $2)", [keep, drop]))).rejects.toThrow(/ya se unió/);
   });
 });
